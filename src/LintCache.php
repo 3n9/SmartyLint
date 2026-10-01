@@ -6,13 +6,13 @@ namespace SmartyLint;
 
 final class LintCache
 {
-    private const CACHE_VERSION = '2'; // bumped: fingerprint now uses md5_file
+    private const CACHE_VERSION = '3'; // Per-entry analysis context and implementation fingerprint.
 
     private string $cachePath;
     /** Combined version tag including a config fingerprint (when set). */
     private string $effectiveVersion;
 
-    /** @var array<string,array{fingerprint:string,dependencies:array<string,string>,issues:list<array<string,mixed>>}> */
+    /** @var array<string,array{context:string,fingerprint:string,dependencies:array<string,string>,issues:list<array<string,mixed>>}> */
     private array $entries = [];
 
     private bool $dirty = false;
@@ -23,15 +23,16 @@ final class LintCache
         $this->effectiveVersion = $configFingerprint !== ''
             ? self::CACHE_VERSION . ':' . $configFingerprint
             : self::CACHE_VERSION;
+        $this->effectiveVersion .= ':' . self::implementationFingerprint();
         $this->load();
     }
 
     /** @return list<Issue>|null */
-    public function getIssues(string $path): ?array
+    public function getIssues(string $path, string $context = ''): ?array
     {
         $normalized = $this->normalizePath($path);
         $entry = $this->entries[$normalized] ?? null;
-        if ($entry === null) {
+        if ($entry === null || $entry['context'] !== $context) {
             return null;
         }
 
@@ -48,7 +49,7 @@ final class LintCache
      * @param list<Issue> $issues
      * @param list<string> $dependencies
      */
-    public function putIssues(string $path, array $issues, array $dependencies): void
+    public function putIssues(string $path, array $issues, array $dependencies, string $context = ''): void
     {
         $normalized = $this->normalizePath($path);
         $fingerprint = $this->fingerprint($normalized);
@@ -67,6 +68,7 @@ final class LintCache
         ksort($depMap);
 
         $this->entries[$normalized] = [
+            'context' => $context,
             'fingerprint' => $fingerprint,
             'dependencies' => $depMap,
             'issues' => array_map(static fn (Issue $i): array => $i->toArray(), $issues),
@@ -173,6 +175,7 @@ final class LintCache
             }
 
             $this->entries[$path] = [
+                'context' => is_string($entry['context'] ?? null) ? $entry['context'] : '',
                 'fingerprint' => $fingerprint,
                 'dependencies' => $deps,
                 'issues' => $validatedIssues,
@@ -180,7 +183,7 @@ final class LintCache
         }
     }
 
-    /** @param array{fingerprint:string,dependencies:array<string,string>,issues:list<array<string,mixed>>} $entry */
+    /** @param array{context:string,fingerprint:string,dependencies:array<string,string>,issues:list<array<string,mixed>>} $entry */
     private function isEntryValid(string $path, array $entry): bool
     {
         $fingerprint = $this->fingerprint($path);
@@ -212,5 +215,25 @@ final class LintCache
     {
         $resolved = realpath($path);
         return $resolved !== false ? $resolved : $path;
+    }
+
+    private static function implementationFingerprint(): string
+    {
+        static $fingerprint = null;
+        if ($fingerprint !== null) {
+            return $fingerprint;
+        }
+        // Also works for source checkouts and PHARs without Composer metadata.
+        $parserFile = (new \ReflectionClass(\SmartyAst\Parser\SmartyParser::class))->getFileName();
+        $hashes = ['php' => (string) PHP_VERSION_ID];
+        foreach ([__DIR__, dirname($parserFile, 2)] as $index => $root) {
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)) as $file) {
+                if ($file->isFile() && $file->getExtension() === 'php') {
+                    $hashes[$index . ':' . substr($file->getPathname(), strlen($root))] = hash_file('sha256', $file->getPathname());
+                }
+            }
+        }
+        ksort($hashes);
+        return $fingerprint = hash('sha256', json_encode($hashes, JSON_THROW_ON_ERROR));
     }
 }

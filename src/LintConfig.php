@@ -51,6 +51,12 @@ final class LintConfig
         return self::fromArray($data);
     }
 
+    /** Include every option so new rule settings cannot silently reuse old results. */
+    public function fingerprint(): string
+    {
+        return hash('sha256', json_encode(get_object_vars($this), JSON_THROW_ON_ERROR));
+    }
+
     /** @param array<string,mixed> $data */
     public static function fromArray(array $data): self
     {

@@ -155,7 +155,7 @@ final class LintApplication
         // ----------------------------------------------------------------
         // Run linting
         // ----------------------------------------------------------------
-        $configFingerprint = $this->configFingerprint($config);
+        $configFingerprint = $config->fingerprint();
         $cacheFile = sys_get_temp_dir() . '/smartylint-' . md5($cachePathBase) . '.json';
         $cache = new LintCache($cacheFile, $configFingerprint);
         $engine = new LintEngine(null, null, $cache, $config);
@@ -234,22 +234,4 @@ final class LintApplication
         return (int) $value;
     }
 
-    private function configFingerprint(LintConfig $config): string
-    {
-        $payload = [
-            'templateRoot' => $config->templateRoot,
-            'disabledRules' => array_values(array_map('strtolower', $config->disabledRules)),
-            'excludePatterns' => array_values($config->excludePatterns),
-            'maxNestingDepth' => $config->maxNestingDepth,
-            'maxScanDepth' => $config->maxScanDepth,
-            'strictRules' => array_values(array_map('strtolower', $config->strictRules)),
-        ];
-
-        $json = json_encode($payload);
-        if ($json === false) {
-            return '';
-        }
-
-        return md5($json);
-    }
 }
