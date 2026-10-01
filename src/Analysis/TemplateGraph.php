@@ -37,6 +37,9 @@ final class TemplateGraph
     /** @var array<string, list<string>> path → variable paths used */
     public array $variablesUsed = [];
 
+    /** @var array<string, bool> Templates with unresolved dependencies or parse errors. */
+    public array $uncertainUsage = [];
+
     /**
      * @param list<string> $paths Absolute paths to all templates to analyse.
      */
@@ -63,6 +66,7 @@ final class TemplateGraph
             $graph->functionDefinitions[$path] = [];
             $graph->functionCalls[$path] = [];
             $graph->variablesUsed[$path] = [];
+            $graph->uncertainUsage[$path] = $result->diagnostics !== [];
 
             $graph->collectFromAst($path, $result, $includeParser);
         }
@@ -131,22 +135,25 @@ final class TemplateGraph
     {
         $fileArgNode = AstWalkerHelpers::fileArgNode($tag);
         if ($fileArgNode === null) {
+            $this->uncertainUsage[$path] = true;
             return;
         }
         $literal = AstWalkerHelpers::stringLiteral($fileArgNode->value);
         if ($literal === null || $literal === '') {
+            $this->uncertainUsage[$path] = true;
             return;
         }
 
         $targetPath = $includeParser->resolve($literal, dirname($path));
         if ($targetPath === null) {
+            $this->uncertainUsage[$path] = true;
             return;
         }
 
         $args = [];
         foreach ($tag->arguments as $arg) {
             $argName = $arg->name;
-            if ($argName !== null && strtolower($argName) !== 'file') {
+            if ($argName !== null && !in_array(strtolower($argName), ['file', 'assign', 'scope', 'cache_lifetime', 'compile_id', 'cache_id', 'caching', 'nocache', 'inline'], true)) {
                 $args[$argName] = AstWalkerHelpers::stringLiteral($arg->value);
             }
         }
@@ -158,17 +165,49 @@ final class TemplateGraph
     {
         $fileArgNode = AstWalkerHelpers::fileArgNode($tag);
         if ($fileArgNode === null) {
+            $this->uncertainUsage[$path] = true;
             return;
         }
         $literal = AstWalkerHelpers::stringLiteral($fileArgNode->value);
         if ($literal === null || $literal === '') {
+            $this->uncertainUsage[$path] = true;
             return;
         }
 
         $parentPath = $includeParser->resolve($literal, dirname($path));
         if ($parentPath !== null) {
             $this->extends[$path] = $parentPath;
+        } else {
+            $this->uncertainUsage[$path] = true;
         }
+    }
+
+    /** Whether a variable may be consumed here or by an inherited dependency.
+     * Unknown templates are conservative: they may read any variable.
+     * @param array<string, true> $visited
+     */
+    public function mayUseVariable(string $path, string $name, array $visited = []): bool
+    {
+        if (isset($visited[$path])) {
+            return false;
+        }
+        $visited[$path] = true;
+        if (!isset($this->variablesUsed[$path]) || ($this->uncertainUsage[$path] ?? false)) {
+            return true;
+        }
+        foreach ($this->variablesUsed[$path] as $used) {
+            if (explode('.', $used)[0] === $name) {
+                return true;
+            }
+        }
+        foreach ($this->includes[$path] ?? [] as $edge) {
+            // An explicit argument shadows the inherited value. References in
+            // that argument's expression were already collected in this file.
+            if (!array_key_exists($name, $edge['args']) && $this->mayUseVariable($edge['targetPath'], $name, $visited)) {
+                return true;
+            }
+        }
+        return isset($this->extends[$path]) && $this->mayUseVariable($this->extends[$path], $name, $visited);
     }
 
     private function processBlock(string $path, TagNode $tagNode): void

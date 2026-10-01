@@ -27,7 +27,8 @@ final class LintEngine
     ) {
         $this->cache = $cache;
         $this->linter = $linter ?? new Linter(null, $cache, $config);
-        $this->findUnusedAnalysis = $findUnusedAnalysis ?? new FindUnusedAnalysis();
+        $this->findUnusedAnalysis = $findUnusedAnalysis
+            ?? new FindUnusedAnalysis(new IncludeParser(new SmartyParser(), $config?->templateRoot));
         $this->parser = new SmartyParser();
         $this->typeInferenceEngine = new TypeInferenceEngine();
     }

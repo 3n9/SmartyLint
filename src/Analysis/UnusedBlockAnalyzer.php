@@ -38,12 +38,20 @@ final class UnusedBlockAnalyzer
                 continue;
             }
 
-            // Collect all block names overridden by any direct child.
+            // Collect overrides from all descendants, including grandchildren.
             $overriddenNames = [];
-            foreach ($directChildren as $childPath) {
+            $pending = $directChildren;
+            $visited = [$parentPath => true];
+            while ($pending !== []) {
+                $childPath = array_pop($pending);
+                if (isset($visited[$childPath])) {
+                    continue;
+                }
+                $visited[$childPath] = true;
                 foreach ($graph->blockOverrides[$childPath] ?? [] as $name) {
                     $overriddenNames[$name] = true;
                 }
+                array_push($pending, ...($children[$childPath] ?? []));
             }
 
             foreach ($definitions as $def) {

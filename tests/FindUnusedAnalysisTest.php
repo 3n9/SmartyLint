@@ -18,6 +18,47 @@ use SmartyLint\IncludeParser;
  */
 final class FindUnusedAnalysisTest extends TestCase
 {
+    public function testParametersAreAvailableToNestedIncludes(): void
+    {
+        $caller = $this->tpl('caller', '{include file="middle.tpl" title="hello" assign="rendered" cache_id="x" scope="parent"}');
+        $middle = $this->tpl('middle', '{include file="leaf.tpl"}');
+        $leaf = $this->tpl('leaf', '{$title}');
+        self::assertSame([], (new DeadParameterAnalyzer())->analyze($this->graph([$caller, $middle, $leaf])));
+    }
+
+    public function testExplicitArgumentShadowsInheritedParameter(): void
+    {
+        $caller = $this->tpl('caller', '{include file="middle.tpl" title="hello"}');
+        $middle = $this->tpl('middle', '{include file="leaf.tpl" title="replacement"}');
+        $leaf = $this->tpl('leaf', '{$title}');
+        $issues = (new DeadParameterAnalyzer())->analyze($this->graph([$caller, $middle, $leaf]));
+        self::assertCount(1, $issues);
+        self::assertSame(realpath($caller), $issues[0]->path);
+    }
+
+    public function testDynamicIncludesPreventUncertainDeadParameterWarnings(): void
+    {
+        $caller = $this->tpl('caller', '{include file="middle.tpl" title="hello"}');
+        $middle = $this->tpl('middle', '{include file=$dynamic}');
+        self::assertSame([], (new DeadParameterAnalyzer())->analyze($this->graph([$caller, $middle])));
+    }
+
+    public function testVariableUsageFollowsInheritanceAndTerminatesOnCycles(): void
+    {
+        $caller = $this->tpl('caller', '{include file="middle.tpl" title="hello"}');
+        $middle = $this->tpl('middle', '{extends file="base.tpl"}');
+        $base = $this->tpl('base', '{$title}{include file="middle.tpl"}');
+        self::assertSame([], (new DeadParameterAnalyzer())->analyze($this->graph([$caller, $middle, $base])));
+    }
+
+    public function testGrandchildBlockOverridesAreRecognized(): void
+    {
+        $base = $this->tpl('base', '{block name="body"}default{/block}');
+        $child = $this->tpl('child', '{extends file="base.tpl"}');
+        $grandchild = $this->tpl('grandchild', '{extends file="child.tpl"}{block name="body"}override{/block}');
+        self::assertSame([], (new UnusedBlockAnalyzer())->analyze($this->graph([$base, $child, $grandchild])));
+    }
+
     public function testParameterUsedOnlyInElseifIsNotDead(): void
     {
         $caller = $this->tpl('caller', '{include file="child.tpl" used=1}');

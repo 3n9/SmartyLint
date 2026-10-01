@@ -7,9 +7,25 @@ namespace SmartyLint\Tests;
 use PHPUnit\Framework\TestCase;
 use SmartyLint\LintCache;
 use SmartyLint\LintEngine;
+use SmartyLint\LintConfig;
 
 final class LintEngineTest extends TestCase
 {
+    public function testProjectAnalysisUsesTheConfiguredTemplateRoot(): void
+    {
+        mkdir($this->tmp . '/pages');
+        $caller = $this->tpl('pages/caller', '{include file="partial.tpl" dead=1}');
+        $partial = $this->tpl('partial', 'hello');
+        try {
+            $engine = new LintEngine(config: new LintConfig(templateRoot: $this->tmp));
+            $issues = $engine->lintFiles([$caller, $partial], true);
+            self::assertCount(1, array_filter($issues, static fn ($i) => str_contains($i->message, 'Dead parameter')));
+        } finally {
+            unlink($caller);
+            rmdir($this->tmp . '/pages');
+        }
+    }
+
     private string $tmp;
 
     protected function setUp(): void

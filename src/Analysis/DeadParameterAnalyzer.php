@@ -31,10 +31,8 @@ final class DeadParameterAnalyzer
                     continue;
                 }
 
-                $usedInTarget = $graph->variablesUsed[$targetPath];
-
                 foreach ($args as $argName => $_value) {
-                    if ($this->isReferenced($argName, $usedInTarget)) {
+                    if ($graph->mayUseVariable($targetPath, $argName)) {
                         continue;
                     }
 
@@ -53,17 +51,4 @@ final class DeadParameterAnalyzer
         return $issues;
     }
 
-    /** @param list<string> $usedPaths */
-    private function isReferenced(string $argName, array $usedPaths): bool
-    {
-        foreach ($usedPaths as $path) {
-            // Match exact variable name or as first segment of a property path.
-            $root = explode('.', $path)[0];
-            if ($root === $argName) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }
