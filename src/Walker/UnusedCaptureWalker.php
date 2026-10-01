@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmartyLint\Walker;
 
 use SmartyAst\Ast\Node;
-use SmartyAst\Ast\PrintNode;
 use SmartyAst\Ast\TagNode;
 use SmartyLint\AstWalkerHelpers;
 use SmartyLint\IssueCollector;
@@ -34,17 +33,9 @@ final class UnusedCaptureWalker implements NodeWalker
             }
         }
 
-        if ($node instanceof PrintNode) {
-            foreach (AstWalkerHelpers::expressionVariablePaths($node->expression) as $varPath) {
+        foreach (AstWalkerHelpers::nodeExpressions($node) as $expression) {
+            foreach (AstWalkerHelpers::expressionVariablePaths($expression) as $varPath) {
                 $this->variablePaths[] = $varPath;
-            }
-        }
-
-        if ($node instanceof TagNode) {
-            foreach ($node->arguments as $argument) {
-                foreach (AstWalkerHelpers::expressionVariablePaths($argument->value) as $varPath) {
-                    $this->variablePaths[] = $varPath;
-                }
             }
         }
     }

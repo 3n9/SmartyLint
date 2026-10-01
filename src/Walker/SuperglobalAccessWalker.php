@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace SmartyLint\Walker;
 
 use SmartyAst\Ast\Node;
-use SmartyAst\Ast\PrintNode;
-use SmartyAst\Ast\TagNode;
 use SmartyLint\AstWalkerHelpers;
 use SmartyLint\IssueCollector;
 
@@ -37,23 +35,10 @@ final class SuperglobalAccessWalker implements NodeWalker
 
     public function onNode(Node $node, string $path, IssueCollector $issues): void
     {
-        if ($node instanceof PrintNode) {
+        foreach (AstWalkerHelpers::nodeExpressions($node) as $expression) {
             $seen = [];
-            foreach (AstWalkerHelpers::expressionVariablePaths($node->expression) as $varPath) {
+            foreach (AstWalkerHelpers::expressionVariablePaths($expression) as $varPath) {
                 $this->checkPath($varPath, $node->span->start->line, $node->span->start->column, $path, $issues, $seen);
-            }
-            return;
-        }
-
-        $tag = $node instanceof TagNode ? $node : null;
-        if ($tag === null) {
-            return;
-        }
-
-        foreach ($tag->arguments as $argument) {
-            $seen = [];
-            foreach (AstWalkerHelpers::expressionVariablePaths($argument->value) as $varPath) {
-                $this->checkPath($varPath, $tag->span->start->line, $tag->span->start->column, $path, $issues, $seen);
             }
         }
     }

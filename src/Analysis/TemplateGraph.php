@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmartyLint\Analysis;
 
 use SmartyAst\Ast\Node;
-use SmartyAst\Ast\PrintNode;
 use SmartyAst\Ast\TagNode;
 use SmartyAst\ParseResult;
 use SmartyLint\AstWalkerHelpers;
@@ -104,8 +103,8 @@ final class TemplateGraph
     private function processNode(string $path, Node $node, IncludeParser $includeParser): void
     {
         // Collect variable usage from print expressions and tag arguments.
-        if ($node instanceof PrintNode) {
-            foreach (AstWalkerHelpers::expressionVariablePaths($node->expression) as $v) {
+        foreach (AstWalkerHelpers::nodeExpressions($node) as $expression) {
+            foreach (AstWalkerHelpers::expressionVariablePaths($expression) as $v) {
                 $this->variablesUsed[$path][] = $v;
             }
         }
@@ -114,12 +113,6 @@ final class TemplateGraph
         // TagNode children via BlockTagNode::children(), so no BlockTagNode fallback needed.
         if (!($node instanceof TagNode)) {
             return;
-        }
-
-        foreach ($node->arguments as $arg) {
-            foreach (AstWalkerHelpers::expressionVariablePaths($arg->value) as $v) {
-                $this->variablesUsed[$path][] = $v;
-            }
         }
 
         $name = strtolower($node->name);

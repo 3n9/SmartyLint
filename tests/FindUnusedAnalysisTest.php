@@ -18,6 +18,13 @@ use SmartyLint\IncludeParser;
  */
 final class FindUnusedAnalysisTest extends TestCase
 {
+    public function testParameterUsedOnlyInElseifIsNotDead(): void
+    {
+        $caller = $this->tpl('caller', '{include file="child.tpl" used=1}');
+        $child = $this->tpl('child', '{if $first}a{elseif $used}b{/if}');
+        self::assertSame([], (new DeadParameterAnalyzer())->analyze($this->graph([$caller, $child])));
+    }
+
     private string $tmp;
     private IncludeParser $ip;
 

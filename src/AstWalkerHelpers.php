@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace SmartyLint;
 
 use SmartyAst\Ast\ExpressionNode;
+use SmartyAst\Ast\ElseBranchNode;
 use SmartyAst\Ast\LiteralExpressionNode;
 use SmartyAst\Ast\Node;
+use SmartyAst\Ast\PrintNode;
 use SmartyAst\Ast\TagArgumentNode;
 use SmartyAst\Ast\TagNode;
 
@@ -55,5 +57,18 @@ final class AstWalkerHelpers
     public static function expressionVariablePaths(ExpressionNode $expression): array
     {
         return $expression->collectVariableNames();
+    }
+
+    /** Expressions owned by this node, excluding descendants visited separately.
+     * @return list<ExpressionNode>
+     */
+    public static function nodeExpressions(Node $node): array
+    {
+        return match (true) {
+            $node instanceof PrintNode => [$node->expression],
+            $node instanceof TagNode => array_map(static fn ($arg) => $arg->value, $node->arguments),
+            $node instanceof ElseBranchNode && $node->condition !== null => [$node->condition],
+            default => [],
+        };
     }
 }

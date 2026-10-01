@@ -27,6 +27,24 @@ use SmartyLint\Walker\SuperglobalAccessWalker;
  */
 final class WalkerUnitTest extends TestCase
 {
+    public function testElseifCountsAssignAndCaptureReads(): void
+    {
+        $ast = (new SmartyParser())->parseString('{assign var="x" value=1}{capture name="cap"}yes{/capture}{if $a}a{elseif $x && $smarty.capture.cap}b{/if}')->ast;
+        foreach ([new UnusedAssignWalker(), new UnusedCaptureWalker()] as $walker) {
+            $issues = new IssueCollector();
+            $this->walkTree($ast, $walker, $issues);
+            $walker->finalize($this->path, $issues);
+            self::assertSame([], $issues->all());
+        }
+    }
+
+    public function testElseifSuperglobalAccessIsReportedOnce(): void
+    {
+        $issues = $this->issues('{if $a}a{elseif $smarty.get.x || $smarty.get.y}b{/if}', new SuperglobalAccessWalker());
+        self::assertCount(1, $issues);
+        self::assertStringContainsString('smarty.get', $issues[0]->message);
+    }
+
     private SmartyParser $parser;
     private string $path = '/fake/template.tpl';
 

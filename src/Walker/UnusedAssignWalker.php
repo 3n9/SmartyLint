@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmartyLint\Walker;
 
 use SmartyAst\Ast\Node;
-use SmartyAst\Ast\PrintNode;
 use SmartyAst\Ast\TagNode;
 use SmartyLint\AstWalkerHelpers;
 use SmartyLint\IssueCollector;
@@ -57,17 +56,10 @@ final class UnusedAssignWalker implements NodeWalker
                 }
             }
 
-            // Collect variable references from tag arguments.
-            foreach ($tag->arguments as $argument) {
-                foreach (AstWalkerHelpers::expressionVariablePaths($argument->value) as $varPath) {
-                    $this->referencedVars[explode('.', $varPath)[0]] = true;
-                }
-            }
         }
 
-        // Collect variable references from print expressions: {$x}, {$x.prop}.
-        if ($node instanceof PrintNode) {
-            foreach (AstWalkerHelpers::expressionVariablePaths($node->expression) as $varPath) {
+        foreach (AstWalkerHelpers::nodeExpressions($node) as $expression) {
+            foreach (AstWalkerHelpers::expressionVariablePaths($expression) as $varPath) {
                 $this->referencedVars[explode('.', $varPath)[0]] = true;
             }
         }
