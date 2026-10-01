@@ -28,6 +28,7 @@ final class Linter
     private SmartyParser $parser;
     private ?LintCache $cache;
     private string $configFingerprint;
+    private IncludeParser $includeParser;
     private IncludeParameterWalker $includeParameterWalker;
     private UnusedCaptureWalker $unusedCaptureWalker;
     private DeepNestingWalker $deepNestingWalker;
@@ -46,6 +47,7 @@ final class Linter
         $this->cache = $cache;
         $this->configFingerprint = $config->fingerprint();
         $includeParser = new IncludeParser($this->parser, $config->templateRoot);
+        $this->includeParser = $includeParser;
         $this->includeParameterWalker = new IncludeParameterWalker($includeParser);
         $this->unusedCaptureWalker = new UnusedCaptureWalker();
         $this->deepNestingWalker = new DeepNestingWalker($config->maxNestingDepth);
@@ -105,6 +107,7 @@ final class Linter
         }
 
         $collector = new IssueCollector();
+        $this->includeParser->resetResolutionDependencies();
         $dependencies = [$normalizedPath];
         $lintedFromAst = false;
 
@@ -143,6 +146,7 @@ final class Linter
                 $dependencies,
                 $this->includeParameterWalker->getDependencies(),
                 $this->includeCycleDetector->getDependencies(),
+                $this->includeParser->getResolutionDependencies(),
             );
             $lintedFromAst = true;
         } catch (\Throwable $e) {

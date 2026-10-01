@@ -58,11 +58,11 @@ final class LintCache
         }
 
         $depMap = [];
-        foreach (array_values(array_unique(array_map([$this, 'normalizePath'], $dependencies))) as $depPath) {
-            $depFingerprint = $this->fingerprint($depPath);
-            if ($depFingerprint !== null) {
-                $depMap[$depPath] = $depFingerprint;
-            }
+        foreach (array_unique($dependencies) as $depPath) {
+            // Preserve the lookup path: resolving symlinks here would hide a
+            // later retarget, and dropping missing files hides file creation.
+            $depPath = str_starts_with($depPath, '/') ? $depPath : getcwd() . '/' . $depPath;
+            $depMap[$depPath] = $this->dependencyFingerprint($depPath);
         }
 
         ksort($depMap);
@@ -97,8 +97,12 @@ final class LintCache
             return;
         }
 
-        $tmp = $this->cachePath . '.tmp';
+        $tmp = @tempnam($dir, '.smartylint-');
+        if ($tmp === false) {
+            return;
+        }
         if (@file_put_contents($tmp, $json . PHP_EOL) === false) {
+            @unlink($tmp);
             return;
         }
 
@@ -192,8 +196,8 @@ final class LintCache
         }
 
         foreach ($entry['dependencies'] as $depPath => $depFingerprint) {
-            $actual = $this->fingerprint($depPath);
-            if ($actual === null || $actual !== $depFingerprint) {
+            $actual = $this->dependencyFingerprint($depPath);
+            if ($actual !== $depFingerprint) {
                 return false;
             }
         }
@@ -203,12 +207,19 @@ final class LintCache
 
     private function fingerprint(string $path): ?string
     {
+        clearstatcache(true, $path);
         if (!is_file($path)) {
             return null;
         }
 
         $hash = @md5_file($path);
         return $hash !== false ? $hash : null;
+    }
+
+    private function dependencyFingerprint(string $path): string
+    {
+        $hash = $this->fingerprint($path);
+        return $hash === null ? 'missing-or-unreadable' : realpath($path) . ':' . $hash;
     }
 
     private function normalizePath(string $path): string

@@ -12,6 +12,62 @@ use SmartyLint\LintEngine;
 
 final class CacheCorrectnessTest extends TestCase
 {
+    public function testReusedEngineRefreshesIncludedTemplates(): void
+    {
+        $parent = $this->tpl('parent', '{include file="child.tpl"}');
+        $this->tpl('child', '{* @param string $a *}{$a}');
+        $engine = new LintEngine(cache: new LintCache($this->tmp . '/cache.json'));
+        self::assertStringContainsString('parameters: a', $engine->lintFile($parent)[0]->message);
+        $this->tpl('child', '{* @param string $b *}{$b}');
+        self::assertStringContainsString('parameters: b', $engine->lintFile($parent)[0]->message);
+        $engine->saveCache();
+        $reloaded = new LintEngine(cache: new LintCache($this->tmp . '/cache.json'));
+        self::assertStringContainsString('parameters: b', $reloaded->lintFile($parent)[0]->message);
+    }
+
+    public function testCreatingMissingIncludeInvalidatesTheCachedParent(): void
+    {
+        $parent = $this->tpl('parent', '{include file="new.tpl"}');
+        $engine = new LintEngine(cache: new LintCache($this->tmp . '/cache.json'));
+        self::assertSame([], $engine->lintFile($parent));
+        $this->tpl('new', '{* @param string $required *}{$required}');
+        self::assertStringContainsString('parameters: required', $engine->lintFile($parent)[0]->message);
+    }
+
+    public function testRootCandidateCreationTakesPrecedenceOverFallback(): void
+    {
+        mkdir($this->tmp . '/root');
+        $parent = $this->tpl('parent', '{include file="child.tpl"}');
+        $this->tpl('child', 'fallback');
+        $engine = new LintEngine(cache: new LintCache($this->tmp . '/cache.json'), config: new LintConfig(templateRoot: $this->tmp . '/root'));
+        self::assertSame([], $engine->lintFile($parent));
+        $this->tpl('root/child', '{* @param string $required *}{$required}');
+        self::assertStringContainsString('parameters: required', $engine->lintFile($parent)[0]->message);
+    }
+
+    public function testRetargetingIncludeSymlinkInvalidatesParent(): void
+    {
+        $parent = $this->tpl('parent', '{include file="link.tpl"}');
+        $first = $this->tpl('first', 'hello');
+        $second = $this->tpl('second', '{* @param string $required *}{$required}');
+        symlink($first, $this->tmp . '/link.tpl');
+        $engine = new LintEngine(cache: new LintCache($this->tmp . '/cache.json'));
+        self::assertSame([], $engine->lintFile($parent));
+        unlink($this->tmp . '/link.tpl');
+        symlink($second, $this->tmp . '/link.tpl');
+        self::assertStringContainsString('parameters: required', $engine->lintFile($parent)[0]->message);
+    }
+
+    public function testReusedProjectAnalysisRefreshesUsageAfterEdit(): void
+    {
+        $parent = $this->tpl('parent', '{include file="child.tpl" title="hello"}');
+        $child = $this->tpl('child', '{$title}');
+        $engine = new LintEngine();
+        self::assertSame([], $engine->lintFiles([$parent, $child], true));
+        $this->tpl('child', 'unused');
+        self::assertCount(1, $engine->lintFiles([$parent, $child], true));
+    }
+
     private string $tmp;
 
     protected function setUp(): void

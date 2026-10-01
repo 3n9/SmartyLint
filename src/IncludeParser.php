@@ -11,6 +11,10 @@ final class IncludeParser
 {
     /** @var array<string, ParseResult|null> */
     private array $cache = [];
+    /** @var array<string, string|null> */
+    private array $fingerprints = [];
+    /** @var array<string, true> Paths tried during dependency resolution, including missing files. */
+    private array $resolutionDependencies = [];
 
     public function __construct(
         private readonly SmartyParser $parser,
@@ -20,7 +24,10 @@ final class IncludeParser
 
     public function parse(string $absolutePath): ?ParseResult
     {
-        if (array_key_exists($absolutePath, $this->cache)) {
+        clearstatcache(true, $absolutePath);
+        $hash = is_file($absolutePath) ? @md5_file($absolutePath) : false;
+        $fingerprint = $hash === false ? null : $hash;
+        if (array_key_exists($absolutePath, $this->cache) && $this->fingerprints[$absolutePath] === $fingerprint) {
             return $this->cache[$absolutePath];
         }
 
@@ -30,7 +37,20 @@ final class IncludeParser
             $this->cache[$absolutePath] = null;
         }
 
+        $this->fingerprints[$absolutePath] = $fingerprint;
+
         return $this->cache[$absolutePath];
+    }
+
+    public function resetResolutionDependencies(): void
+    {
+        $this->resolutionDependencies = [];
+    }
+
+    /** @return list<string> */
+    public function getResolutionDependencies(): array
+    {
+        return array_keys($this->resolutionDependencies);
     }
 
     public function resolve(string $literal, string $baseDir): ?string
@@ -39,19 +59,21 @@ final class IncludeParser
             return null;
         }
 
-        if ($literal[0] === '/') {
-            $resolved = realpath($literal);
-            return ($resolved !== false && is_file($resolved)) ? $resolved : null;
-        }
-
         // Try templateRoot first (Smarty's template_dir), then relative to caller.
         $candidates = [];
-        if ($this->templateRoot !== null) {
-            $candidates[] = rtrim($this->templateRoot, '/') . '/' . $literal;
+        if ($literal[0] === '/') {
+            $candidates[] = $literal;
+        } else {
+            if ($this->templateRoot !== null) {
+                $candidates[] = rtrim($this->templateRoot, '/') . '/' . $literal;
+            }
+            $candidates[] = $baseDir . '/' . $literal;
         }
-        $candidates[] = $baseDir . '/' . $literal;
 
         foreach ($candidates as $candidate) {
+            $candidate = str_starts_with($candidate, '/') ? $candidate : getcwd() . '/' . $candidate;
+            $this->resolutionDependencies[$candidate] = true;
+            clearstatcache(true, $candidate);
             $resolved = realpath($candidate);
             if ($resolved !== false && is_file($resolved)) {
                 return $resolved;
