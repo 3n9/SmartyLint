@@ -69,7 +69,7 @@ final class TypeInferenceEngine
             $this->walkNode($child, $types);
         }
         // Assignments take effect after evaluating their values.
-        if ($node instanceof TagNode && strtolower($node->name) === 'assign') {
+        if ($node instanceof TagNode && in_array(strtolower($node->name), ['assign', 'append'], true)) {
             $this->processAssignTag($node, $types);
         }
         if ($node instanceof BinaryExpressionNode && $node->operator === '=' && $node->left instanceof VariableExpressionNode) {
@@ -126,9 +126,10 @@ final class TypeInferenceEngine
             $types = $body;
         }
         if ($name === 'capture') {
-            $assigned = $block->openTag->findArgument('assign')?->value;
-            if ($assigned instanceof LiteralExpressionNode && is_string($assigned->value)) {
-                $types[$assigned->value] = self::TYPE_STRING;
+            foreach ($block->openTag->arguments as $argument) {
+                if ($argument->name === 'assign' && $argument->value instanceof LiteralExpressionNode && is_string($argument->value->value)) {
+                    $types[$argument->value->value] = self::TYPE_STRING;
+                }
             }
         }
     }
@@ -156,7 +157,7 @@ final class TypeInferenceEngine
     /** @param array<string, string> $types */
     private function forgetAssignments(Node $node, array &$types): void
     {
-        if ($node instanceof TagNode && strtolower($node->name) === 'assign') {
+        if ($node instanceof TagNode && in_array(strtolower($node->name), ['assign', 'append'], true)) {
             $assigned = [];
             $this->processAssignTag($node, $assigned);
             foreach ($assigned as $name => $_type) {
@@ -184,6 +185,14 @@ final class TypeInferenceEngine
                     : null;
             } elseif ($name === 'value') {
                 $valueExpr = $arg->value;
+            } elseif ($name !== null && !in_array($name, ['scope', 'index', 'nocache'], true)) {
+                // {assign $x = ...} is normalized to a named argument x.
+                $varName = $arg->name;
+                $valueExpr = $arg->value;
+            } elseif ($name === null && $varName === null && $arg->value instanceof LiteralExpressionNode) {
+                $varName = $arg->value->asString();
+            } elseif ($name === null && $valueExpr === null) {
+                $valueExpr = $arg->value;
             }
         }
 
@@ -191,7 +200,7 @@ final class TypeInferenceEngine
             return;
         }
 
-        $types[$varName] = $this->inferExpressionType($valueExpr);
+        $types[$varName] = strtolower($tag->name) === 'append' ? self::TYPE_ARRAY : $this->inferExpressionType($valueExpr);
     }
 
     private function inferExpressionType(ExpressionNode $expr): string
