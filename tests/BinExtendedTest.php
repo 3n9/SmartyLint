@@ -159,7 +159,9 @@ final class BinExtendedTest extends LintTestCase
         }
         $path = $this->writeTmp(implode("\n", $lines));
 
-        [$exit, , $stderr] = $this->runBin(['--json', $path]);
+        // Long chains intentionally trigger complexity warnings; only syntax
+        // errors should fail this parser stress test.
+        [$exit, , $stderr] = $this->runBin(['--json', '--errors-only', $path]);
         $this->assertStringNotContainsString('Fatal error', $stderr);
         $this->assertSame(0, $exit);
     }
@@ -1286,4 +1288,3 @@ final class BinExtendedTest extends LintTestCase
         $this->assertEmpty(array_filter($issues, static fn ($i) => str_contains($i['message'], 'smarty.get')));
     }
 }
-

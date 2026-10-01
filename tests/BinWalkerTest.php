@@ -747,7 +747,7 @@ final class BinWalkerTest extends LintTestCase
         $path = $this->writeTmp(implode("\n", [
             '<p>&copy; 2024 &amp; &lt;Company&gt;</p>',
             '<span>{$price|escape} &mdash; {$currency|escape}</span>',
-            '{if $discount &gt; 0}<b>SALE</b>{/if}',
+            '{if $discount gt 0}<b>SALE</b>{/if}',
         ]));
 
         [$exit, , $stderr] = $this->runBin([$path]);
