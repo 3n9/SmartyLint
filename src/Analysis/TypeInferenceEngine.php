@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace SmartyLint\Analysis;
 
-use SmartyAst\Ast\AnnotationNode;
+use SmartyAst\Ast\BinaryExpressionNode;
+use SmartyAst\Ast\BlockTagNode;
+use SmartyAst\Ast\VariableExpressionNode;
 use SmartyAst\Ast\ArrayExpressionNode;
 use SmartyAst\Ast\CommentNode;
 use SmartyAst\Ast\ExpressionNode;
@@ -28,38 +30,144 @@ final class TypeInferenceEngine
     public const TYPE_ARRAY   = 'array';
     public const TYPE_UNKNOWN = 'unknown';
 
-    /** Valid PHP-doc / Smarty type tokens we recognise. */
-    private const KNOWN_TYPES = [
-        'string', 'int', 'integer', 'float', 'double',
-        'bool', 'boolean', 'array',
-    ];
+    /** @var array<int, array<string, string>> Types available before each expression. */
+    private array $typesAtNodes = [];
+    private bool $seenComment = false;
 
-    /**
-     * @return array<string, string>  variable name (without $) → type string
-     */
+    /** @return array<string, string> Types known at the end of the template. */
     public function infer(ParseResult $result): array
     {
         $types = [];
-        $this->walkNode($result->ast, $types, true);
+        $this->typesAtNodes = [];
+        $this->seenComment = false;
+        $this->walkNode($result->ast, $types);
         return $types;
     }
 
-    /** @param array<string, string> &$types */
-    private function walkNode(Node $node, array &$types, bool $isFirst): void
+    /** @return array<int, array<string, string>> Indexed by spl_object_id of expressions. */
+    public function inferAtNodes(ParseResult $result): array
     {
-        // Parse @param annotations from the first comment node encountered.
-        if ($isFirst && $node instanceof CommentNode) {
-            $this->processCommentAnnotations($node, $types);
-            $isFirst = false;
-        }
+        $this->infer($result);
+        return $this->typesAtNodes;
+    }
 
-        // Infer types from {assign} tags.
+    /** @param array<string, string> $types */
+    private function walkNode(Node $node, array &$types): void
+    {
+        if ($node instanceof ExpressionNode) {
+            $this->typesAtNodes[spl_object_id($node)] = $types;
+        }
+        if ($node instanceof CommentNode && !$this->seenComment) {
+            $this->seenComment = true;
+            $this->processCommentAnnotations($node, $types);
+        }
+        if ($node instanceof BlockTagNode) {
+            $this->walkBlock($node, $types);
+            return;
+        }
+        foreach ($node->children() as $child) {
+            $this->walkNode($child, $types);
+        }
+        // Assignments take effect after evaluating their values.
         if ($node instanceof TagNode && strtolower($node->name) === 'assign') {
             $this->processAssignTag($node, $types);
         }
+        if ($node instanceof BinaryExpressionNode && $node->operator === '=' && $node->left instanceof VariableExpressionNode) {
+            $types[$node->left->name] = $this->inferExpressionType($node->right);
+        }
+    }
 
+    /** @param array<string, string> $types */
+    private function walkBlock(BlockTagNode $block, array &$types): void
+    {
+        $name = strtolower($block->openTag->name);
+        if ($name === 'function') {
+            // Definitions are not executed here; caller-supplied values are unknown.
+            $local = [];
+            foreach ($block->children as $child) {
+                $this->walkNode($child, $local);
+            }
+            return;
+        }
+        $loop = in_array($name, ['foreach', 'for', 'while', 'section'], true);
+        if ($loop) {
+            // An assignment in a later iteration may change an earlier use.
+            $this->forgetAssignments($block, $types);
+            if ($name === 'foreach') {
+                foreach (['item', 'key'] as $argument) {
+                    $value = $block->openTag->findArgument($argument)?->value;
+                    $variable = $value instanceof VariableExpressionNode ? $value->name
+                        : ($value instanceof LiteralExpressionNode ? $value->asString() : null);
+                    if ($variable !== null) {
+                        $types[$variable] = self::TYPE_UNKNOWN;
+                    }
+                }
+            }
+        }
+        $this->walkNode($block->openTag, $types);
+        $body = $types;
+        foreach ($block->children as $child) {
+            $this->walkNode($child, $body);
+        }
+        if ($name === 'if' || $loop) {
+            $outcomes = [$body];
+            $hasElse = false;
+            foreach ($block->elseBranches as $branch) {
+                $branchTypes = $types;
+                $this->walkNode($branch, $branchTypes);
+                $outcomes[] = $branchTypes;
+                $hasElse = $hasElse || strtolower($branch->name) === 'else';
+            }
+            if (!$hasElse || $loop) {
+                $outcomes[] = $types;
+            }
+            $types = $this->mergeTypes($outcomes);
+        } else {
+            $types = $body;
+        }
+        if ($name === 'capture') {
+            $assigned = $block->openTag->findArgument('assign')?->value;
+            if ($assigned instanceof LiteralExpressionNode && is_string($assigned->value)) {
+                $types[$assigned->value] = self::TYPE_STRING;
+            }
+        }
+    }
+
+    /** @param list<array<string, string>> $outcomes
+     *  @return array<string, string>
+     */
+    private function mergeTypes(array $outcomes): array
+    {
+        $merged = [];
+        foreach ($outcomes as $outcome) {
+            foreach ($outcome as $name => $type) {
+                $merged[$name] = $type;
+                foreach ($outcomes as $other) {
+                    if (($other[$name] ?? self::TYPE_UNKNOWN) !== $type) {
+                        $merged[$name] = self::TYPE_UNKNOWN;
+                        break;
+                    }
+                }
+            }
+        }
+        return $merged;
+    }
+
+    /** @param array<string, string> $types */
+    private function forgetAssignments(Node $node, array &$types): void
+    {
+        if ($node instanceof TagNode && strtolower($node->name) === 'assign') {
+            $assigned = [];
+            $this->processAssignTag($node, $assigned);
+            foreach ($assigned as $name => $_type) {
+                $types[$name] = self::TYPE_UNKNOWN;
+            }
+        }
+        if ($node instanceof BinaryExpressionNode && $node->operator === '=' && $node->left instanceof VariableExpressionNode) {
+            $types[$node->left->name] = self::TYPE_UNKNOWN;
+        }
         foreach ($node->children() as $child) {
-            $this->walkNode($child, $types, $isFirst);
+            $this->forgetAssignments($child, $types);
         }
     }
 

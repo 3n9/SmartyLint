@@ -129,8 +129,8 @@ final class Linter
             // Build per-file walker list: reusable walkers + per-file ModifierTypeMismatchWalker.
             $perFileWalkers = $this->walkers;
             if ($this->modifierTypeMismatchEnabled) {
-                $typeMap = $this->typeInferenceEngine->infer($result);
-                $perFileWalkers[] = new ModifierTypeMismatchWalker($typeMap);
+                $typesAtNodes = $this->typeInferenceEngine->inferAtNodes($result);
+                $perFileWalkers[] = new ModifierTypeMismatchWalker([], $typesAtNodes);
             }
 
             $this->walkNode($result->ast, $normalizedPath, $collector, $perFileWalkers);

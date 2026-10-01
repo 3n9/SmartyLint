@@ -7,8 +7,6 @@ namespace SmartyLint\Walker;
 use SmartyAst\Ast\LiteralExpressionNode;
 use SmartyAst\Ast\ModifierChainExpressionNode;
 use SmartyAst\Ast\Node;
-use SmartyAst\Ast\PrintNode;
-use SmartyAst\Ast\TagNode;
 use SmartyAst\Ast\VariableExpressionNode;
 use SmartyLint\IssueCollector;
 
@@ -43,33 +41,21 @@ final class ModifierTypeMismatchWalker implements NodeWalker
     /**
      * @param array<string, string> $typeMap  variable name (without $) → inferred type
      */
-    public function __construct(private readonly array $typeMap)
+    public function __construct(private readonly array $typeMap, private readonly ?array $typesAtNodes = null)
     {
     }
 
     public function onNode(Node $node, string $path, IssueCollector $issues): void
     {
-        // Find ModifierChainExpressionNode inside PrintNode expressions.
-        if ($node instanceof PrintNode) {
-            if ($node->expression instanceof ModifierChainExpressionNode) {
-                $this->checkChain($node->expression, $path, $issues);
-            }
-            return;
-        }
-
-        // Also check modifier chains inside tag arguments.
-        if ($node instanceof TagNode) {
-            foreach ($node->resolveTag()->arguments as $arg) {
-                if ($arg->value instanceof ModifierChainExpressionNode) {
-                    $this->checkChain($arg->value, $path, $issues);
-                }
-            }
+        if ($node instanceof ModifierChainExpressionNode) {
+            $types = $this->typesAtNodes === null ? $this->typeMap : ($this->typesAtNodes[spl_object_id($node)] ?? []);
+            $this->checkChain($node, $path, $issues, $types);
         }
     }
 
-    private function checkChain(ModifierChainExpressionNode $chain, string $path, IssueCollector $issues): void
+    private function checkChain(ModifierChainExpressionNode $chain, string $path, IssueCollector $issues, array $types): void
     {
-        $baseType = $this->resolveBaseType($chain);
+        $baseType = $this->resolveBaseType($chain, $types);
         if ($baseType === 'unknown') {
             return;
         }
@@ -98,12 +84,12 @@ final class ModifierTypeMismatchWalker implements NodeWalker
         }
     }
 
-    private function resolveBaseType(ModifierChainExpressionNode $chain): string
+    private function resolveBaseType(ModifierChainExpressionNode $chain, array $types): string
     {
         $base = $chain->base;
 
         if ($base instanceof VariableExpressionNode) {
-            return $this->typeMap[$base->name] ?? 'unknown';
+            return $types[$base->name] ?? 'unknown';
         }
 
         if ($base instanceof LiteralExpressionNode) {
