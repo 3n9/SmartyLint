@@ -686,6 +686,11 @@ Three sub-analyzers run after per-file linting:
 
 Warns when a named argument passed to `{include}` is never referenced in the included template.
 
+Variable usage follows nested includes and template inheritance. Explicit include
+arguments shadow inherited values; built-in attributes such as `assign` and
+`cache_id` are not treated as template parameters. Unresolved or unscanned
+dependencies suppress uncertain dead-parameter warnings.
+
 ```smarty
 {* WARNING: Dead parameter 'color' passed to 'partials/item.tpl' is never referenced *}
 {include file="partials/item.tpl" name=$product.name color="red"}
@@ -694,6 +699,10 @@ Warns when a named argument passed to `{include}` is never referenced in the inc
 ### UnusedBlockAnalyzer
 
 Warns when a `{block}` defined in a parent template is never overridden by any child that `{extends}` it.
+
+Overrides in grandchildren and later descendants also count. An unoverridden
+block can still render default content; this warning alone does not establish
+that the block is dead code.
 
 ```smarty
 {* layouts/base.tpl *}
@@ -719,10 +728,15 @@ Shorthand invocations (`{render_badge label="x"}`) are detected in addition to e
 
 ## Caching
 
-SmartyLint caches parse results in `sys_get_temp_dir()` (e.g. `/tmp/smartylint-<hash>.json`), keyed by the directory where `smartylint` is run. Cached results are invalidated automatically when:
+SmartyLint caches diagnostics in `sys_get_temp_dir()` (e.g. `/tmp/smartylint-<hash>.json`), keyed by the directory where `smartylint` is run. Cached results are invalidated automatically when:
 
-- A file's content changes
-- The active configuration (disabled rules, strict rules, etc.) changes
+- A template or dependency changes, including a previously missing include being created
+- Include resolution changes, such as a symlink target or a higher-priority template-root candidate
+- Any configuration setting changes, including modifier-chain and condition-complexity thresholds
+- The SmartyLint or SmartyAST implementation, or PHP version, changes
+
+Reused library engines also refresh their in-memory parsed templates after edits.
+The cache distinguishes configurations even when several engines share one cache.
 
 No cache files are written into your project directory, so no `.gitignore` entry is needed.
 
