@@ -12,7 +12,7 @@ use SmartyLint\Output\TextFormatter;
 
 final class LintApplication
 {
-    public const VERSION = '1.1.0';
+    public const VERSION = '1.3.0';
 
     public function run(array $argv): int
     {
