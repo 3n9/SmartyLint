@@ -6,3 +6,4 @@
 tests/Fixtures/.smartylint-cache.json
 AGENTS.md
 .DS_Store
+/ideas.md
