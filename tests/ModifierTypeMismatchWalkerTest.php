@@ -17,6 +17,24 @@ use SmartyLint\Walker\ModifierTypeMismatchWalker;
  */
 final class ModifierTypeMismatchWalkerTest extends TestCase
 {
+    public function testModifierOutputBecomesTheNextInput(): void
+    {
+        self::assertSame([], $this->issues('{$items|implode:","|upper|escape}', ['items' => 'array']));
+        $issues = $this->issues('{$items|implode:","|count}', ['items' => 'array']);
+        self::assertCount(1, $issues);
+        self::assertStringContainsString('|count expects array', $issues[0]->message);
+    }
+
+    public function testUnknownModifierInvalidatesTheInputType(): void
+    {
+        self::assertSame([], $this->issues('{$items|custom_encode|escape}', ['items' => 'array']));
+    }
+
+    public function testDateFormatOutputIsAString(): void
+    {
+        self::assertSame([], $this->issues('{$timestamp|date_format|escape}', ['timestamp' => 'int']));
+    }
+
     private SmartyParser $parser;
     private string $path = '/fake/template.tpl';
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SmartyLint\Walker;
 
 use SmartyAst\Ast\LiteralExpressionNode;
+use SmartyAst\Ast\ArrayExpressionNode;
+use SmartyAst\Ast\UnaryExpressionNode;
 use SmartyAst\Ast\ModifierChainExpressionNode;
 use SmartyAst\Ast\Node;
 use SmartyAst\Ast\VariableExpressionNode;
@@ -56,37 +58,41 @@ final class ModifierTypeMismatchWalker implements NodeWalker
     private function checkChain(ModifierChainExpressionNode $chain, string $path, IssueCollector $issues, array $types): void
     {
         $baseType = $this->resolveBaseType($chain, $types);
-        if ($baseType === 'unknown') {
-            return;
-        }
 
         foreach ($chain->modifiers as $modifier) {
             $modifierName = strtolower($modifier->name);
             if (!isset(self::MODIFIER_EXPECTS[$modifierName])) {
+                // Custom modifiers may change the type in any way.
+                $baseType = 'unknown';
                 continue;
             }
             $expected = self::MODIFIER_EXPECTS[$modifierName];
 
-            // date_format accepts both string and int timestamps.
-            if ($modifierName === 'date_format' && $baseType === 'int') {
-                continue;
-            }
-
-            if ($baseType !== $expected) {
+            $acceptsTimestamp = $modifierName === 'date_format' && $baseType === 'int';
+            if ($baseType !== 'unknown' && $baseType !== $expected && !$acceptsTimestamp) {
                 $issues->add(
                     $path,
                     $chain->span->start->line,
                     $chain->span->start->column,
                     'WARNING',
-                    "Modifier |{$modifierName} expects {$expected} but base expression is inferred as {$baseType}.",
+                    "Modifier |{$modifierName} expects {$expected} but input is inferred as {$baseType}.",
                 );
+                return; // Avoid cascading type errors after an invalid modifier.
             }
+            $baseType = in_array($modifierName, ['count', 'count_words'], true) ? 'int' : 'string';
         }
     }
 
     private function resolveBaseType(ModifierChainExpressionNode $chain, array $types): string
     {
         $base = $chain->base;
+        while ($base instanceof UnaryExpressionNode && $base->operator === 'group') {
+            $base = $base->expression;
+        }
+
+        if ($base instanceof ArrayExpressionNode) {
+            return 'array';
+        }
 
         if ($base instanceof VariableExpressionNode) {
             return $types[$base->name] ?? 'unknown';
