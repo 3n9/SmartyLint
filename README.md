@@ -38,6 +38,8 @@ Parses each template into a typed AST and runs configurable walker-based rules. 
   - [UnusedAssignWalker](#unusedassignwalker)
   - [UnescapedVariableWalker](#unescapedvariablewalker-opt-in)
   - [SuperglobalAccessWalker](#superglobalaccesswalker-default-on)
+  - [ComplexExpressionWalker](#complexexpressionwalker)
+  - [ModifierTypeMismatchWalker](#modifiertypemismatchwalker)
 - [`--find-unused` Analysis](#--find-unused-analysis)
   - [DeadParameterAnalyzer](#deadparameteranalyzer)
   - [UnusedBlockAnalyzer](#unusedblockanalyzer)
@@ -410,13 +412,15 @@ templates/partials/item.tpl:3:1: [WARNING] Missing required parameter 'title' wh
 
 ## Configuration File
 
-Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usually the project root):
+Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usually the project root). If `--template-root` points to an existing directory, SmartyLint reads `.smartylintrc.json` from that directory instead; it does not fall back to the working directory if the file is missing there.
 
 ```json
 {
   "templateRoot": "templates",
   "maxNestingDepth": 4,
   "maxScanDepth": 3,
+  "maxModifierChain": 3,
+  "maxConditionOperands": 3,
   "disabledRules": ["DeprecatedTag"],
   "excludePatterns": ["*/vendor/*", "*/generated/*"]
 }
@@ -427,23 +431,25 @@ Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usuall
 | `templateRoot`    | string   | Base directory for resolving `{include}` / `{extends}` paths                                                                                                                                          |
 | `maxNestingDepth` | int      | Maximum block nesting depth before `DeepNestingWalker` warns (default `5`)                                                                                                                            |
 | `maxScanDepth`    | int      | Maximum depth for recursive directory scans (`0` = root directory only, omitted = unlimited)                                                                                                          |
-| `disabledRules`   | string[] | Walker names to disable (case-insensitive): `DeprecatedTag`, `RelativePath`, `BlockStructure`, `IncludeParameter`, `UnusedCapture`, `EmptyBlock`, `DeepNesting`, `DuplicateBlockName`, `UnusedAssign` |
+| `maxModifierChain` | int     | Maximum modifier chain length before `ComplexExpressionWalker` warns (default `3`; positive integer) |
+| `maxConditionOperands` | int | Maximum number of logical operands before `ComplexExpressionWalker` warns (default `3`; positive integer) |
+| `disabledRules`   | string[] | Default-on walker names to disable (case-insensitive): `DeprecatedTag`, `RelativePath`, `BlockStructure`, `IncludeParameter`, `UnusedCapture`, `EmptyBlock`, `DeepNesting`, `DuplicateBlockName`, `UnusedAssign`, `SuperglobalAccess`, `ComplexExpression`, `ModifierTypeMismatch` |
 | `strictRules`     | string[] | Opt-in rules to enable (off by default): `UnescapedVariable`                                                                                                                                          |
 | `excludePatterns` | string[] | Glob patterns for files to skip                                                                                                                                                                       |
 
-CLI flags take precedence over the config file.
+CLI values for `--template-root` and `--max-depth` override the corresponding config settings. Repeatable `--exclude` and `--enable` values are added to `excludePatterns` and `strictRules`, respectively.
 
 ---
 
 ## Rules
 
-| Rule                         | Key (for config)       | On by default | Needs `--template-root` | Description                                                       |
+| Rule                         | Key (for config)       | On by default | Reads dependencies | Description                                                       |
 | ---------------------------- | ---------------------- | :-----------: | :---------------------: | ----------------------------------------------------------------- |
-| `IncludeCycleDetector`       | _(always on)_          |   ✅ always   |       ✅ required       | Circular `{include}` / `{extends}` dependency chains              |
+| `IncludeCycleDetector`       | _(always on)_          |   ✅ always   |       ✅       | Circular `{include}` / `{extends}` dependency chains              |
 | `BlockStructureWalker`       | `blockstructure`       |      ✅       |            —            | Structural errors in `{if}/{else}/{elseif}` blocks                |
 | `DeprecatedTagWalker`        | `deprecatedtag`        |      ✅       |            —            | Use of deprecated tags (`{php}`, `{insert}`)                      |
 | `RelativePathWalker`         | `relativepath`         |      ✅       |            —            | Relative paths in `{include}` / `{extends}`                       |
-| `IncludeParameterWalker`     | `includeparameter`     |      ✅       |       ✅ required       | Missing required `@param`-annotated parameters in `{include}`     |
+| `IncludeParameterWalker`     | `includeparameter`     |      ✅       |       ✅       | Missing required `@param`-annotated parameters in `{include}`     |
 | `UnusedCaptureWalker`        | `unusedcapture`        |      ✅       |            —            | `{capture}` blocks whose variable is never read                   |
 | `EmptyBlockWalker`           | `emptyblock`           |      ✅       |            —            | `{if}`, `{foreach}` etc. blocks with only whitespace content      |
 | `DeepNestingWalker`          | `deepnesting`          |      ✅       |            —            | Block nesting exceeding `maxNestingDepth` (default 5)             |
@@ -454,7 +460,7 @@ CLI flags take precedence over the config file.
 | `ModifierTypeMismatchWalker` | `modifiertypemismatch` |      ✅       |            —            | Modifier used on an expression of an incompatible inferred type   |
 | `UnescapedVariableWalker`    | `unescapedvariable`    |   ⚙️ opt-in   |            —            | Variables printed without an HTML-escaping modifier               |
 
-Default-on rules can be disabled via `disabledRules` in `.smartylintrc.json` or `LintConfig`. Opt-in rules must be explicitly enabled via `--enable <key>` or `strictRules` in the config file. Rules marked **Needs `--template-root`** resolve included files from disk; without a template root they silently skip cross-file checks.
+Default-on walkers can be disabled via `disabledRules` in `.smartylintrc.json` or `LintConfig`; `IncludeCycleDetector` is always active. Opt-in rules must be explicitly enabled via `--enable <key>` or `strictRules` in the config file. Rules marked **Reads dependencies** resolve files from disk: absolute paths are used directly; other paths are tried under the template root, if configured, then relative to the calling template's directory. A template root is optional. Dynamic or unresolved paths are skipped by these checks.
 
 ---
 
@@ -489,7 +495,7 @@ Reports use of deprecated Smarty tags.
 
 ### RelativePathWalker
 
-Reports relative paths in `{include}` and `{extends}` tags. Relative paths (starting with `./` or `../`) are fragile because they depend on the calling template's location.
+Reports paths containing `./` or `../` in `{include}`, `{extends}`, and `{config_load}` tags. These paths are fragile because they depend on the calling template's location.
 
 ```smarty
 {* ERROR *}
@@ -510,7 +516,7 @@ Reports `{capture}` blocks whose assigned variable is never read.
     ...content...
 {/capture}
 
-{* ERROR: $sidebar captured but never used *}
+{* WARNING: The variable 'sidebar' from capture 'assign' is never used. *}
 ```
 
 Supports both `assign=` and `name=` attribute forms. Detects usage of `$sidebar` and `$smarty.capture.sidebar`.
@@ -676,6 +682,45 @@ The rule fires on any use of the value — print, condition, tag argument — no
 
 ---
 
+### ComplexExpressionWalker
+
+Warns when a modifier chain exceeds `maxModifierChain` or a boolean expression exceeds `maxConditionOperands`. Both settings default to `3` and can be set in `.smartylintrc.json` or `LintConfig`.
+
+```smarty
+{* WARNING: Modifier chain length 4 exceeds maximum of 3 *}
+{$title|strip|lower|truncate:40|escape}
+
+{* WARNING: Condition has 4 operands, exceeding maximum of 3 *}
+{if $a && $b && $c && $d}Visible{/if}
+```
+
+Checks print expressions and tag arguments, plus `{elseif}` conditions. Logical operands are counted across `&&` and `||`; a comparison or arithmetic expression counts as one operand. Disable with `"disabledRules": ["ComplexExpression"]`.
+
+---
+
+### ModifierTypeMismatchWalker
+
+Warns when a modifier receives an incompatible inferred input type. Types are inferred within each template from annotations, assignments, and captures, using the types available at each expression. Uncertain types do not produce mismatch warnings.
+
+```smarty
+{assign var="items" value=[1, 2, 3]}
+{* WARNING: Modifier |upper expects string but input is inferred as array. *}
+{$items|upper}
+
+{* OK: implode produces a string for upper *}
+{$items|implode:", "|upper}
+```
+
+| Expected input | Modifiers |
+| -------------- | --------- |
+| `string` | `truncate`, `upper`, `lower`, `nl2br`, `strip`, `strip_tags`, `wordwrap`, `escape`, `count_words` |
+| `string` or `int` timestamp | `date_format` |
+| `array` | `count`, `implode`, `join` |
+
+Modifier output types are propagated along the chain: `count` and `count_words` return `int`; the other listed modifiers return `string`. Unknown custom modifiers reset the inferred type to `unknown`. Only the first mismatch in a chain is reported. Disable with `"disabledRules": ["ModifierTypeMismatch"]`.
+
+---
+
 ## `--find-unused` Analysis
 
 Enables project-wide analysis for dead code. Best used with `--recursive` to give the analyzer full project context.
@@ -765,8 +810,19 @@ $engine = new LintEngine(cache: $cache, config: $config);
 // Lint a single file
 $issues = $engine->lintFile('/var/www/app/templates/page.tpl');
 
-// Lint many files (with optional project-wide analysis)
-$files = glob('/var/www/app/templates/**/*.tpl');
+// Recursively collect templates for project-wide analysis.
+$files = [];
+$iterator = new RecursiveIteratorIterator(
+    new RecursiveDirectoryIterator(
+        $config->templateRoot,
+        FilesystemIterator::SKIP_DOTS,
+    ),
+);
+foreach ($iterator as $file) {
+    if ($file->isFile() && $file->getExtension() === 'tpl') {
+        $files[] = $file->getPathname();
+    }
+}
 $issues = $engine->lintFiles($files, findUnused: true);
 
 $engine->saveCache();
@@ -777,11 +833,22 @@ foreach ($issues as $issue) {
 }
 ```
 
+`lintFiles()` processes the paths supplied by the caller. Directory scanning, `maxScanDepth`, and `excludePatterns` filtering are handled by the CLI; library callers must implement their own collection and filtering as needed.
+
 `LintConfig` can also be loaded from a JSON file:
 
 ```php
 $config = LintConfig::fromFile('/project/.smartylintrc.json');
 ```
+
+Use `inferTypes()` to inspect the variable types known at the end of a template:
+
+```php
+$types = $engine->inferTypes('/var/www/app/templates/page.tpl');
+// For {assign var="title" value="Hello"}: ['title' => 'string']
+```
+
+Keys are variable names without `$`. Type values are `string`, `int`, `float`, `bool`, `array`, or `unknown`. Conflicting or uncertain control-flow outcomes can yield `unknown`; inference is limited to the supplied template.
 
 ---
 
@@ -815,7 +882,23 @@ final class NoHardcodedUrlWalker implements NodeWalker
 }
 ```
 
-Inject the walker by constructing a custom `Linter` instance with it added to the walker list alongside the built-in walkers. For walkers that need to react _after_ all children are visited (e.g., depth tracking), implement `ExitAwareNodeWalker` which adds an `onExit()` callback.
+The current `Linter` is final and has no public API for injecting walkers. To integrate this rule into SmartyLint itself, add it to the built-in walker registry in `src/Linter.php`. For a separate integration, parse with SmartyAST and traverse the AST yourself:
+
+```php
+$result = (new \SmartyAst\Parser\SmartyParser())->parseFile('/project/templates/page.tpl');
+$issues = new IssueCollector();
+$walker = new NoHardcodedUrlWalker();
+$visit = function (Node $node) use (&$visit, $walker, $issues): void {
+    $walker->onNode($node, '/project/templates/page.tpl', $issues);
+    foreach ($node->children() as $child) {
+        $visit($child);
+    }
+};
+$visit($result->ast);
+$customIssues = $issues->all();
+```
+
+This traversal collects only custom-rule issues; parser diagnostics are available separately in `$result->diagnostics`. For walkers that need to react after all children are visited (e.g., depth tracking), implement `ExitAwareNodeWalker`, which adds an `onExit()` callback. SmartyLint's traversal invokes it automatically; a separate traversal must invoke it after visiting the children.
 
 ---
 
@@ -823,6 +906,12 @@ Inject the walker by constructing a custom `Linter` instance with it added to th
 
 ```bash
 composer test
+```
+
+The current suite contains 401 tests across 13 test classes. To list the tests in your checkout:
+
+```bash
+vendor/bin/phpunit --list-tests
 ```
 
 ## Build PHAR
@@ -836,26 +925,16 @@ composer build-phar
 Run it directly:
 
 ```bash
-php dist/smartylint.phar --help
+php dist/smartylint.phar --version
+php dist/smartylint.phar --recursive templates/
 ```
 
-301 tests across seven test classes:
-
-| File                               | Tests |
-| ---------------------------------- | ----- |
-| `tests/BinTest.php`                | 49    |
-| `tests/BinExtendedTest.php`        | 75    |
-| `tests/BinWalkerTest.php`          | 43    |
-| `tests/LinterTest.php`             | 20    |
-| `tests/FindUnusedAnalysisTest.php` | 34    |
-| `tests/WalkerUnitTest.php`         | 77    |
-| `tests/LintEngineTest.php`         | 3     |
+Running without arguments prints usage to stderr and exits with code `1`. There is currently no `--help` flag.
 
 ---
 
 ## Known Parser Limitations
 
-The following Smarty constructs are not yet supported by the underlying SmartyAST parser and will produce diagnostics:
+Numeric segments in property paths, such as `{$sections.0.title}`, are not supported by the underlying SmartyAST parser and produce parse errors. Use bracket indexing instead: `{$sections[0].title}`.
 
-- `$sections.0.title` — numeric segment in a property path
-- `$smarty.get.*`, `$smarty.session.*` — only `$smarty.now` and `$smarty.capture.*` are fully supported
+`$smarty.get.*` and `$smarty.session.*` parse successfully. Their default warnings come from `SuperglobalAccessWalker`, not from a parser limitation.
