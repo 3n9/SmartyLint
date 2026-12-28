@@ -14,7 +14,7 @@ use SmartyLint\Output\TextFormatter;
 
 final class LintApplication
 {
-    public const VERSION = '1.4.1';
+    public const VERSION = '1.4.2';
 
     public function run(array $argv): int
     {
