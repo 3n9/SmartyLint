@@ -7,6 +7,8 @@ namespace SmartyLint\Analysis;
 /** Resolve one page at a time so unrelated templates cannot supply matching names. */
 final class BlockResolution
 {
+    private const MAX_LAYOUTS_PER_PAGE = 1024;
+
     /** @var array<string,array{path:string,line:int,col:int}> Visible declarations for spelling suggestions. */
     public array $known = [];
 
@@ -20,8 +22,10 @@ final class BlockResolution
     /** @var array<string,list<BlockScope>> Most specific override first. */
     private array $overrides = [];
 
-    /** @var array<int,list<array{bool,array<string,bool>}>> Layout states already seen for each body. */
+    /** @var array<string,array<int,array<int,true>>> Layout → rendering phase → visited body IDs. */
     private array $visited = [];
+
+    private string $layoutKey = '';
 
     /** @var array<string,bool> True if every registration of this template was conditional. */
     private array $conditionalOnly = [];
@@ -60,6 +64,10 @@ final class BlockResolution
                 $this->complete = false;
             }
             return;
+        }
+        if ($chain !== []) {
+            // Order matters when several templates override the same name.
+            $this->layoutKey = serialize($this->conditionalOnly);
         }
         // Initialization happens before any output, even for blocks below an include.
         if ($this->graph->blockDefinitions[$path] !== []) {
@@ -106,13 +114,17 @@ final class BlockResolution
     private function visitBody(BlockScope $scope): void
     {
         $id = spl_object_id($scope);
-        // Two branches may render the same root under different overrides.
-        // The ordered registrations identify the override chain for this page.
-        $state = [$this->renderingParent, $this->conditionalOnly];
-        if (in_array($state, $this->visited[$id] ?? [], true)) {
+        $phase = (int) $this->renderingParent;
+        if (isset($this->visited[$this->layoutKey][$phase][$id])) {
             return;
         }
-        $this->visited[$id][] = $state;
+        // A blockless wrapper can double the number of layouts at every
+        // level. Plain includes and blocks share the active layout's key.
+        if (!isset($this->visited[$this->layoutKey]) && count($this->visited) >= self::MAX_LAYOUTS_PER_PAGE) {
+            $this->markIncompleteInheritance();
+            return;
+        }
+        $this->visited[$this->layoutKey][$phase][$id] = true;
         foreach ($scope->entries as $entry) {
             if ($entry instanceof BlockScope) {
                 $this->visitBlock($entry);
@@ -123,14 +135,21 @@ final class BlockResolution
                 // the next branch start with the original page's overrides.
                 $overrides = $this->overrides;
                 $registrations = $this->conditionalOnly;
+                $layoutKey = $this->layoutKey;
                 $this->visitTemplate($entry['path']);
                 $this->overrides = $overrides;
                 $this->conditionalOnly = $registrations;
+                $this->layoutKey = $layoutKey;
                 $this->renderingParent = false;
             } else {
                 $this->visitTemplate($entry['path']);
             }
         }
+    }
+
+    private function isConditional(BlockScope $override): bool
+    {
+        return $override->conditional || $this->conditionalOnly[$override->path];
     }
 
     private function visitBlock(BlockScope $block): void
@@ -153,21 +172,39 @@ final class BlockResolution
             return;
         }
 
+        // Overrides are stored most specific first. A hidden block needs a
+        // child, and that child may itself be conditional.
+        $firstRequired = $firstParentCall = count($overrides);
+        foreach ($overrides as $index => $override) {
+            if ($override->callsParent || $override->appendsOrPrepends) {
+                $firstParentCall = min($firstParentCall, $index);
+            }
+            if (!$this->isConditional($override)) {
+                $firstRequired = $index;
+                break;
+            }
+        }
         $bodies = [$block];
-        foreach (array_reverse($overrides) as $override) {
-            if ($override->hidden) {
+        foreach (array_reverse($overrides, true) as $index => $override) {
+            if ($override->hidden && $index === 0) {
                 continue;
             }
             // Smarty applies append/prepend around the selected child, even if a
             // descendant replaces this override. An explicit parent call runs
             // only if the body containing it survives.
-            if ($override->appendsOrPrepends || end($bodies)->callsChild) {
+            $canLoseChild = $override->hidden && $index <= $firstRequired;
+            if ($override->appendsOrPrepends || end($bodies)->callsChild || $canLoseChild) {
                 foreach ($bodies as $body) {
                     $this->visitBody($body);
                 }
             }
+            // If all children are optional, skipping them restores the base.
+            // The hidden body itself can only render through a parent or child call.
+            if ($canLoseChild && !$override->callsChild && $index <= $firstParentCall) {
+                continue;
+            }
             // The original body remains possible when a conditional override is skipped.
-            if (!$override->callsParent && !$override->conditional && !$this->conditionalOnly[$override->path]) {
+            if (!$override->callsParent && !$this->isConditional($override)) {
                 $bodies = [];
             }
             $bodies[] = $override;

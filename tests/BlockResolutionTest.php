@@ -74,7 +74,30 @@ final class BlockResolutionTest extends TestCase
             yield "middle $flag survives replacement" => [[
                 'mid' => '{extends file="base.tpl"}{block name="body" ' . $flag . '}M{/block}',
             ] + $replacedMiddle, $output, []];
+            yield "hidden middle $flag survives replacement" => [[
+                'mid' => '{extends file="base.tpl"}{block name="body" ' . $flag . ' hide}M{/block}',
+            ] + $replacedMiddle, $output, []];
         }
+        $hiddenWrapper = [
+            'base' => '{block name="body"}B{/block}',
+            'mid' => '{extends file="base.tpl"}{block name="body" hide}[{include file="part.tpl"}]{$smarty.block.child}{/block}',
+        ] + $replacedMiddle;
+        yield 'hidden middle wraps its child' => [$hiddenWrapper, '[OUT]P', []];
+        yield 'hidden middle without a matching child stays hidden' => [[
+            'page' => '{extends file="mid.tpl"}{block name="sidebar"}OUT{/block}',
+        ] + $hiddenWrapper, 'B', ['sidebar']];
+        yield 'hidden middle with a skipped child leaves the base reachable' => [[
+            'mid' => '{extends file="base.tpl"}{block name="body" hide}M{/block}',
+            'page' => '{extends file="mid.tpl"}{if false}{block name="body"}P{/block}{/if}{block name="sidebar"}OUT{/block}',
+        ] + $replacedMiddle, '[OUT]', []];
+        yield 'skipping a child cannot reveal a hidden middle body' => [[
+            'mid' => '{extends file="base.tpl"}{block name="body" hide}{include file="part.tpl"}{/block}',
+            'page' => '{extends file="mid.tpl"}{if false}{block name="body"}P{/block}{/if}{block name="sidebar"}OUT{/block}',
+        ] + $hiddenWrapper, 'B', ['sidebar']];
+        yield 'conditional child can call its hidden parent' => [[
+            'mid' => '{extends file="base.tpl"}{block name="body" hide}{include file="part.tpl"}{/block}',
+            'page' => '{extends file="mid.tpl"}{if true}{block name="body"}{$smarty.block.parent}P{/block}{/if}{block name="sidebar"}OUT{/block}',
+        ] + $hiddenWrapper, 'OUTP', []];
         yield 'middle parent call disappears with its body' => [[
             'mid' => '{extends file="base.tpl"}{block name="body"}{$smarty.block.parent}M{/block}',
         ] + $replacedMiddle, 'P', ['sidebar']];

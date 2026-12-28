@@ -45,6 +45,7 @@ final class IncludeCycleDetector
     {
         foreach ($this->extractIncludeEdges($sourcePath, $result->ast) as $edge) {
             $targetPath = $edge['target'];
+            $seen = isset($this->dependencies[$targetPath]);
             $this->dependencies[$targetPath] = true;
 
             $existingIndex = array_search($targetPath, $stack, true);
@@ -68,6 +69,11 @@ final class IncludeCycleDetector
                 continue;
             }
 
+            // A target outside the active stack has already been fully
+            // explored if another branch reached it earlier in this scan.
+            if ($seen) {
+                continue;
+            }
             $targetResult = $this->includeParser->parse($targetPath);
             if ($targetResult === null) {
                 continue;

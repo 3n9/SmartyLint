@@ -519,9 +519,13 @@ If a child replaces `body`, the default include disappears. A `sidebar` block de
 
 Using `append`, `prepend` or `{$smarty.block.parent}` can keep the default body active. If an intermediate layout uses `append` or `prepend`, Smarty still renders the base body when a page replaces the intermediate body. An explicit `{$smarty.block.parent}` call inside the replaced body disappears with it.
 
+The `hide` flag suppresses a block only when it has no child override. Once a page overrides that block, an intermediate layout can still use `append`, `prepend` or `{$smarty.block.child}` to wrap the page's content.
+
 Plain includes share the active layout. When an active parent includes a template with its own `{extends}` chain, the included layout has a separate set of blocks. A wrapper with no blocks can instead delegate to the first included layout. If the wrapper chooses between layouts with `{if}`, SmartyLint checks each branch separately, even when both layouts extend the same root.
 
 SmartyLint checks both paths of a conditional override. If a child or intermediate layout includes an override inside `{if}`, the default body can still render when the condition is false. This also applies when the include goes through a wrapper.
+
+Nested choices can multiply the number of possible layouts. SmartyLint checks up to 1,024 distinct combinations of registered templates per page. If more are possible, it treats coverage as incomplete and skips definitive override and unused-block warnings for the affected layout. Ordinary includes within a rendered body share the same limit without consuming additional combinations.
 
 Unresolved references inside discarded bodies do not suppress this check. When a reachable template is dynamic, missing or malformed, SmartyLint avoids a definitive warning. Disable block override analysis with `"disabledRules": ["UnknownBlockOverride"]`.
 

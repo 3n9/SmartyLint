@@ -293,6 +293,19 @@ final class LinterTest extends TestCase
         $this->assertNotEmpty($cycleIssues);
     }
 
+    public function testSharedIncludesStillReportCyclesOnTheActivePath(): void
+    {
+        $page = $this->tpl('page', '{include file="left.tpl"}{include file="right.tpl"}');
+        $this->tpl('left', '{include file="shared.tpl"}');
+        $this->tpl('right', '{include file="shared.tpl"}{include file="child.tpl"}');
+        $this->tpl('shared', 'OK');
+        $child = $this->tpl('child', '{include file="right.tpl"}');
+
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['template.cycle'], array_column($issues, 'ruleId'));
+        self::assertSame(realpath($child), $issues[0]->path);
+    }
+
     // ------------------------------------------------------------------
     // Include parameter validation
     // ------------------------------------------------------------------

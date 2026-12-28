@@ -6,12 +6,14 @@ namespace SmartyLint\Tests;
 
 use PHPUnit\Framework\TestCase;
 use SmartyAst\Parser\SmartyParser;
+use SmartyLint\Analysis\BlockResolution;
 use SmartyLint\Analysis\DeadParameterAnalyzer;
 use SmartyLint\Analysis\TemplateGraph;
 use SmartyLint\Analysis\UnusedBlockAnalyzer;
 use SmartyLint\Analysis\UnusedFunctionAnalyzer;
 use SmartyLint\FindUnusedAnalysis;
 use SmartyLint\IncludeParser;
+use SmartyLint\Linter;
 
 /**
  * Unit and integration tests for the --find-unused analysis pipeline.
@@ -57,6 +59,32 @@ final class FindUnusedAnalysisTest extends TestCase
         $child = $this->tpl('child', '{extends file="base.tpl"}');
         $grandchild = $this->tpl('grandchild', '{extends file="child.tpl"}{block name="body"}override{/block}');
         self::assertSame([], (new UnusedBlockAnalyzer())->analyze($this->graph([$base, $child, $grandchild])));
+    }
+
+    public function testNestedLayoutChoicesStopWithIncompleteCoverage(): void
+    {
+        $page = $this->tpl('page', '{extends file="pick0.tpl"}{block name="missing"}P{/block}');
+        $other = $this->tpl('other', '{block name="unrelated"}U{/block}');
+        $paths = [$page, $other];
+        for ($i = 0; $i < 12; $i++) {
+            $paths[] = $this->tpl("pick$i", sprintf(
+                '{if $x}{include file="a%d.tpl"}{else}{include file="b%d.tpl"}{/if}', $i, $i,
+            ));
+            foreach (['a', 'b'] as $branch) {
+                $paths[] = $this->tpl($branch . $i, sprintf(
+                    '{extends file="pick%d.tpl"}{block name="slot%d"}%s{/block}', $i + 1, $i, $branch,
+                ));
+            }
+        }
+        $paths[] = $this->tpl('pick12', '{block name="body"}B{/block}');
+        $graph = $this->graph($paths);
+        $resolution = new BlockResolution($graph, realpath($page));
+        self::assertFalse($resolution->complete);
+        self::assertFalse($resolution->overridesComplete);
+        self::assertSame([], (new Linter())->lintFile($page));
+        self::assertTrue((new BlockResolution($graph, realpath($this->tmp . '/a8.tpl')))->complete);
+        $issues = (new UnusedBlockAnalyzer())->analyze($graph);
+        self::assertSame([realpath($other)], array_column($issues, 'path'));
     }
 
     public function testParameterUsedOnlyInElseifIsNotDead(): void
