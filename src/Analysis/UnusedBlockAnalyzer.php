@@ -19,7 +19,7 @@ final class UnusedBlockAnalyzer
         $incomplete = [];
         foreach ($graph->extends as $child => $_parent) {
             $resolution = new BlockResolution($graph, $child);
-            if (!$resolution->complete) {
+            if (!$resolution->overridesComplete) {
                 $incomplete[] = $child;
                 continue;
             }

@@ -14,7 +14,8 @@ final class BlockScope
 {
     /** @var list<self|array{path:?string,conditional:bool}> Nested blocks and include sites. */
     public array $entries = [];
-    public bool $usesParent = false;
+    public bool $appendsOrPrepends = false;
+    public bool $callsParent = false;
     public bool $callsChild = false;
     public bool $hidden = false;
     public readonly ?string $name;
@@ -44,7 +45,7 @@ final class BlockScope
             switch (strtolower($flag ?? '')) {
                 case 'append':
                 case 'prepend':
-                    $this->usesParent = true;
+                    $this->appendsOrPrepends = true;
                     break;
                 case 'hide':
                     $this->hidden = true;
@@ -56,7 +57,7 @@ final class BlockScope
     /** @param list<string> $paths */
     public function recordReads(array $paths): void
     {
-        $this->usesParent = $this->usesParent || in_array('smarty.block.parent', $paths, true);
+        $this->callsParent = $this->callsParent || in_array('smarty.block.parent', $paths, true);
         $this->callsChild = $this->callsChild || in_array('smarty.block.child', $paths, true);
     }
 }

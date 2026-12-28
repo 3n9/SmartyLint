@@ -66,6 +66,22 @@ final class BlockResolutionTest extends TestCase
         yield 'explicit parent call' => [[
             'page' => '{extends file="base.tpl"}{block name="body"}TITLE{$smarty.block.parent}{/block}{block name="sidebar"}OUT{/block}',
         ] + $withDefault, 'TITLEOUT', []];
+        $replacedMiddle = [
+            'page' => '{extends file="mid.tpl"}{block name="body"}P{/block}{block name="sidebar"}OUT{/block}',
+            'base' => '{block name="body"}[{include file="part.tpl"}]{/block}',
+        ] + $plain;
+        foreach (['append' => '[OUT]P', 'prepend' => 'P[OUT]'] as $flag => $output) {
+            yield "middle $flag survives replacement" => [[
+                'mid' => '{extends file="base.tpl"}{block name="body" ' . $flag . '}M{/block}',
+            ] + $replacedMiddle, $output, []];
+        }
+        yield 'middle parent call disappears with its body' => [[
+            'mid' => '{extends file="base.tpl"}{block name="body"}{$smarty.block.parent}M{/block}',
+        ] + $replacedMiddle, 'P', ['sidebar']];
+        yield 'middle append preserves the parent but not its own body' => [[
+            'mid' => '{extends file="base.tpl"}{block name="body" append}{include file="part.tpl"}{/block}',
+            'base' => '{block name="body"}B{/block}',
+        ] + $replacedMiddle, 'BP', ['sidebar']];
         yield 'child callback survives multiple levels' => [[
             'base' => '{block name="body"}{include file="part.tpl"}{$smarty.block.child}{/block}',
             'middle' => '{extends file="base.tpl"}{block name="body"}MID{/block}',
@@ -114,6 +130,20 @@ final class BlockResolutionTest extends TestCase
             'base' => '{if false}{include file="skip.tpl"}{/if}{include file="part.tpl"}',
             'skip' => '{block name="thing"}X{/block}',
         ] + $layout, 'OUT', []];
+        yield 'alternative layouts can share a root without sharing overrides' => [[
+            'base' => '{if false}{include file="l1.tpl"}{else}{include file="l2.tpl"}{/if}',
+            'l1' => '{extends file="root.tpl"}{block name="body"}L1{/block}',
+            'l2' => '{extends file="root.tpl"}',
+            'root' => '{block name="body"}{include file="part.tpl"}{/block}',
+        ] + $plain, 'OUT', []];
+        yield 'both layout branches contribute targets through wrappers' => [[
+            'page' => '{extends file="base.tpl"}{block name="one"}A{/block}{block name="two"}B{/block}{block name="missing"}C{/block}',
+            'base' => '{if true}{include file="wrap.tpl"}{else}{include file="l2.tpl"}{/if}',
+            'wrap' => '{include file="l1.tpl"}',
+            'l1' => '{extends file="root.tpl"}{block name="body"}{block name="one"}1{/block}{/block}',
+            'l2' => '{extends file="root.tpl"}{block name="body"}{block name="two"}2{/block}{/block}',
+            'root' => '{block name="body"}D{/block}',
+        ], 'A', ['missing']];
         yield 'nested target preserved by intermediate append' => [[
             'page' => '{extends file="middle.tpl"}{block name="content"}READY{/block}',
             'middle' => '{extends file="base.tpl"}{block name="body" append}{block name="toolbar"}Menu{/block}{/block}',
@@ -164,6 +194,26 @@ final class BlockResolutionTest extends TestCase
                 $issue->ruleId === 'block.neverOverridden' && basename($issue->path) === 'part.tpl');
             self::assertCount(in_array('sidebar', $unknown, true) ? 1 : 0, $unused);
         }
+    }
+
+    #[TestWith(['{block name="body"}{include file=$widget}{/block}', ['base.tpl', 'part.tpl']])]
+    #[TestWith(['{block name="body"}{include file="wrap.tpl"}{/block}', ['base.tpl', 'part.tpl']])]
+    #[TestWith(['{include file=$widget}{block name="body"}P{/block}', []])]
+    #[TestWith(['{include file="wrap.tpl"}{block name="body"}P{/block}', []])]
+    public function testOnlyDynamicOverrideIncludesSuppressUnusedBlocks(string $child, array $expected): void
+    {
+        $files = [
+            'base' => '{block name="body"}D{/block}{block name="footer"}F{/block}{include file="part.tpl"}',
+            'part' => '{block name="sidebar"}S{/block}',
+            'wrap' => '{include file=$widget}',
+            'page' => '{extends file="base.tpl"}' . $child,
+        ];
+        foreach ($files as $name => $source) {
+            file_put_contents("{$this->dir}/{$name}.tpl", $source);
+        }
+        $issues = (new LintEngine())->lintFiles(glob($this->dir . '/*.tpl'), true);
+        $unused = array_filter($issues, static fn ($issue) => $issue->ruleId === 'block.neverOverridden');
+        self::assertSame($expected, array_map('basename', array_column($unused, 'path')));
     }
 
     #[TestWith(['base'])]

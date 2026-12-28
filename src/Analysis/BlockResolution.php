@@ -13,12 +13,14 @@ final class BlockResolution
     /** @var array<string,array<string,true>> Declaration path → names with a matching override. */
     public array $overridden = [];
 
+    /** A rendered include may hide a target without adding overrides to the layout. */
     public bool $complete = true;
+    public bool $overridesComplete = true;
 
     /** @var array<string,list<BlockScope>> Most specific override first. */
     private array $overrides = [];
 
-    /** @var array<int,true> Body identity, including repeated includes and recursive references. */
+    /** @var array<int,list<array{bool,array<string,bool>}>> Layout states already seen for each body. */
     private array $visited = [];
 
     /** @var array<string,bool> True if every registration of this template was conditional. */
@@ -43,7 +45,7 @@ final class BlockResolution
         $chain = [];
         while ($this->graph->hasParent($path)) {
             if (isset($chain[$path]) || !$this->graph->hasCompleteLayout($path)) {
-                $this->complete = false;
+                $this->markIncompleteInheritance();
                 return;
             }
             $chain[$path] = true;
@@ -52,7 +54,11 @@ final class BlockResolution
         }
 
         if (!$this->graph->hasCompleteLayout($path)) {
-            $this->complete = false;
+            if ($chain !== []) {
+                $this->markIncompleteInheritance();
+            } else {
+                $this->complete = false;
+            }
             return;
         }
         // Initialization happens before any output, even for blocks below an include.
@@ -60,6 +66,12 @@ final class BlockResolution
             $this->renderingParent = true;
         }
         $this->visitBody($this->graph->blockScopes[$path]);
+    }
+
+    private function markIncompleteInheritance(): void
+    {
+        $this->complete = false;
+        $this->overridesComplete = false;
     }
 
     private function registerOverrides(BlockScope $scope, bool $conditional = false): void
@@ -74,7 +86,7 @@ final class BlockResolution
         foreach ($scope->entries as $entry) {
             if ($entry instanceof BlockScope) {
                 if ($entry->name === null) {
-                    $this->complete = false;
+                    $this->markIncompleteInheritance();
                 } elseif ($previous === null) {
                     $this->overrides[$entry->name][] = $entry;
                 }
@@ -84,7 +96,7 @@ final class BlockResolution
             // Top-level includes in a child register more overrides.
             $path = $entry['path'];
             if ($path === null || !$this->graph->hasCompleteLayout($path) || $this->graph->hasParent($path)) {
-                $this->complete = false;
+                $this->markIncompleteInheritance();
             } else {
                 $this->registerOverrides($this->graph->blockScopes[$path], $conditional || $entry['conditional']);
             }
@@ -94,22 +106,29 @@ final class BlockResolution
     private function visitBody(BlockScope $scope): void
     {
         $id = spl_object_id($scope);
-        if (isset($this->visited[$id])) {
+        // Two branches may render the same root under different overrides.
+        // The ordered registrations identify the override chain for this page.
+        $state = [$this->renderingParent, $this->conditionalOnly];
+        if (in_array($state, $this->visited[$id] ?? [], true)) {
             return;
         }
-        $this->visited[$id] = true;
+        $this->visited[$id][] = $state;
         foreach ($scope->entries as $entry) {
             if ($entry instanceof BlockScope) {
                 $this->visitBlock($entry);
             } elseif ($entry['path'] === null) {
                 $this->complete = false;
-            } else {
-                $before = $this->renderingParent;
+            } elseif ($entry['conditional'] && !$this->renderingParent) {
+                // This include can select a layout. Keep its findings, but let
+                // the next branch start with the original page's overrides.
+                $overrides = $this->overrides;
+                $registrations = $this->conditionalOnly;
                 $this->visitTemplate($entry['path']);
-                if ($entry['conditional']) {
-                    // The next include can also run without this one.
-                    $this->renderingParent = $before;
-                }
+                $this->overrides = $overrides;
+                $this->conditionalOnly = $registrations;
+                $this->renderingParent = false;
+            } else {
+                $this->visitTemplate($entry['path']);
             }
         }
     }
@@ -134,20 +153,21 @@ final class BlockResolution
             return;
         }
 
-        // A body calling $smarty.block.child wraps the selected child,
-        // even if another descendant later replaces that child.
         $bodies = [$block];
         foreach (array_reverse($overrides) as $override) {
             if ($override->hidden) {
                 continue;
             }
-            if (end($bodies)->callsChild) {
+            // Smarty applies append/prepend around the selected child, even if a
+            // descendant replaces this override. An explicit parent call runs
+            // only if the body containing it survives.
+            if ($override->appendsOrPrepends || end($bodies)->callsChild) {
                 foreach ($bodies as $body) {
                     $this->visitBody($body);
                 }
             }
             // The original body remains possible when a conditional override is skipped.
-            if (!$override->usesParent && !$override->conditional && !$this->conditionalOnly[$override->path]) {
+            if (!$override->callsParent && !$override->conditional && !$this->conditionalOnly[$override->path]) {
                 $bodies = [];
             }
             $bodies[] = $override;
