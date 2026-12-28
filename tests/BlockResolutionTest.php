@@ -98,6 +98,12 @@ final class BlockResolutionTest extends TestCase
             'mid' => '{extends file="base.tpl"}{block name="body" hide}{include file="part.tpl"}{/block}',
             'page' => '{extends file="mid.tpl"}{if true}{block name="body"}{$smarty.block.parent}P{/block}{/if}{block name="sidebar"}OUT{/block}',
         ] + $hiddenWrapper, 'OUTP', []];
+        foreach (['registered' => '[OUT]', 'skipped' => 'B'] as $state => $output) {
+            yield "conditional hidden child over hidden middle ($state)" => [[
+                'mid' => '{extends file="base.tpl"}{block name="body" hide}[{include file="part.tpl"}]{/block}',
+                'page' => '{extends file="mid.tpl"}{if $x}{block name="body" hide}P{/block}{/if}{block name="sidebar"}OUT{/block}',
+            ] + $hiddenWrapper, $output, [], ['x' => $state === 'registered']];
+        }
         yield 'middle parent call disappears with its body' => [[
             'mid' => '{extends file="base.tpl"}{block name="body"}{$smarty.block.parent}M{/block}',
         ] + $replacedMiddle, 'P', ['sidebar']];
@@ -188,7 +194,7 @@ final class BlockResolutionTest extends TestCase
     }
 
     #[DataProvider('pages')]
-    public function testRenderedBlocks(array $templates, string $expected, array $unknown): void
+    public function testRenderedBlocks(array $templates, string $expected, array $unknown, array $variables = []): void
     {
         foreach ($templates as $name => $source) {
             file_put_contents("{$this->dir}/{$name}.tpl", $source);
@@ -201,6 +207,7 @@ final class BlockResolutionTest extends TestCase
             $smarty = new \Smarty\Smarty();
             $smarty->setTemplateDir($this->dir);
             $smarty->setCompileDir($this->dir . '/compiled');
+            $smarty->assign($variables);
             self::assertSame($expected, $smarty->fetch('page.tpl'), $smarty::SMARTY_VERSION);
         }
 

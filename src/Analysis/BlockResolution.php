@@ -174,10 +174,12 @@ final class BlockResolution
 
         // Overrides are stored most specific first. A hidden block needs a
         // child, and that child may itself be conditional.
-        $firstRequired = $firstParentCall = count($overrides);
+        $firstRequired = $firstParentUse = count($overrides);
         foreach ($overrides as $index => $override) {
-            if ($override->callsParent || $override->appendsOrPrepends) {
-                $firstParentCall = min($firstParentCall, $index);
+            // A hidden child can be the most specific registered override.
+            // It activates its parent, then falls back to that parent's body.
+            if ($override->hidden || $override->callsParent || $override->appendsOrPrepends) {
+                $firstParentUse = min($firstParentUse, $index);
             }
             if (!$this->isConditional($override)) {
                 $firstRequired = $index;
@@ -199,8 +201,8 @@ final class BlockResolution
                 }
             }
             // If all children are optional, skipping them restores the base.
-            // The hidden body itself can only render through a parent or child call.
-            if ($canLoseChild && !$override->callsChild && $index <= $firstParentCall) {
+            // Keep the hidden body if it wraps a child or a child can use it.
+            if ($canLoseChild && !$override->callsChild && $index <= $firstParentUse) {
                 continue;
             }
             // The original body remains possible when a conditional override is skipped.
