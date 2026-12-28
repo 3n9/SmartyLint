@@ -119,7 +119,7 @@ final class LinterTest extends TestCase
     public function testTypoPointsToChildAndSuggestsGrandparentBlock(): void
     {
         $base = $this->tpl('base', '{block name="body"}{block name="content"}OK{/block}{/block}');
-        $this->tpl('layout', '{extends file="base.tpl"}{block name="body"}{block name="toolbar"}Menu{/block}{/block}');
+        $this->tpl('layout', '{extends file="base.tpl"}{block name="body" append}{block name="toolbar"}Menu{/block}{/block}');
         $page = $this->tpl('page', <<<'TPL'
             {extends file="layout.tpl"}
             {block name="toolbar"}custom{/block}
@@ -167,7 +167,9 @@ final class LinterTest extends TestCase
         $this->tpl('root', '{block name="body"}{/block}');
         $this->tpl('base', '{block name="title"}t{/block}{include file="wrap.tpl"}');
         $page = $this->tpl('page', '{extends file="base.tpl"}{block name="sidebar"}a{/block}{block name="inner"}b{/block}');
-        self::assertSame([], $this->linter->lintFile($page));
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['block.unknownOverride'], array_column($issues, 'ruleId'));
+        self::assertStringContainsString("'inner'", $issues[0]->message);
 
         $this->tpl('page', '{extends file="base.tpl"}{block name="sidebra"}a{/block}');
         $issues = $this->linter->lintFile($page);

@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmartyLint\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use SmartyLint\LintEngine;
+
+final class BlockResolutionTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/smartylint_blocks_' . bin2hex(random_bytes(8));
+        mkdir($this->dir);
+    }
+
+    protected function tearDown(): void
+    {
+        $files = new \RecursiveDirectoryIterator($this->dir, \FilesystemIterator::SKIP_DOTS);
+        foreach (new \RecursiveIteratorIterator($files, \RecursiveIteratorIterator::CHILD_FIRST) as $entry) {
+            $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+        }
+        rmdir($this->dir);
+    }
+
+    public static function pages(): iterable
+    {
+        $plain = [
+            'page' => '{extends file="base.tpl"}{block name="sidebar"}OUT{/block}',
+            'base' => '{include file="part.tpl"}',
+            'part' => '{block name="sidebar"}DEFAULT{/block}',
+        ];
+        yield 'plain include' => [$plain, 'OUT', []];
+        yield 'transitive include' => [[
+            'base' => '{include file="wrap.tpl"}',
+            'wrap' => '{include file="part.tpl"}',
+        ] + $plain, 'OUT', []];
+        $layout = [
+            'part' => '{extends file="root.tpl"}{block name="body"}{block name="sidebar"}INNER{/block}{/block}',
+            'root' => '{block name="body"}DEFAULT{/block}',
+        ] + $plain;
+        yield 'blockless wrapper shares the first layout' => [$layout, 'OUT', []];
+        yield 'included layout has independent inheritance' => [[
+            'base' => '{include file="part.tpl"}{block name="header"}H{/block}',
+        ] + $layout, 'INNERH', ['sidebar']];
+        yield 'invalid override cannot supply its own target' => [[
+            'page' => '{extends file="base.tpl"}{block name="contnet"}{include file="part.tpl"}{/block}',
+            'base' => '{block name="content"}DEFAULT{/block}',
+            'part' => '{block name="contnet"}INNER{/block}',
+        ], 'DEFAULT', ['contnet']];
+        yield 'valid override supplies a sibling target' => [[
+            'base' => '{block name="body"}DEFAULT{/block}',
+            'page' => '{extends file="base.tpl"}{block name="body"}{include file="part.tpl"}{/block}{block name="sidebar"}OUT{/block}',
+        ] + $plain, 'OUT', []];
+        $withDefault = ['base' => '{block name="body"}{include file="part.tpl"}{/block}'] + $plain;
+        foreach (['' => 'TITLE', ' append' => 'OUTTITLE', ' prepend' => 'TITLEOUT'] as $flag => $output) {
+            yield 'replaced body' . $flag => [[
+                'page' => '{extends file="base.tpl"}{block name="body"' . $flag . '}TITLE{/block}{block name="sidebar"}OUT{/block}',
+            ] + $withDefault, $output, $flag === '' ? ['sidebar'] : []];
+        }
+        yield 'explicit parent call' => [[
+            'page' => '{extends file="base.tpl"}{block name="body"}TITLE{$smarty.block.parent}{/block}{block name="sidebar"}OUT{/block}',
+        ] + $withDefault, 'TITLEOUT', []];
+        yield 'child callback survives multiple levels' => [[
+            'base' => '{block name="body"}{include file="part.tpl"}{$smarty.block.child}{/block}',
+            'middle' => '{extends file="base.tpl"}{block name="body"}MID{/block}',
+            'page' => '{extends file="middle.tpl"}{block name="body"}TITLE{/block}{block name="sidebar"}OUT{/block}',
+        ] + $plain, 'OUTTITLE', []];
+        yield 'explicit false does not append' => [[
+            'page' => '{extends file="base.tpl"}{block name="body" append=false}TITLE{/block}{block name="sidebar"}OUT{/block}',
+        ] + $withDefault, 'TITLE', ['sidebar']];
+        yield 'hidden body has no active child' => [[
+            'base' => '{block name="body" hide}{include file="part.tpl"}{/block}',
+        ] + $plain, '', ['sidebar']];
+        yield 'child top-level include registers overrides only' => [[
+            'base' => '{block name="body"}TITLE{/block}',
+            'page' => '{extends file="base.tpl"}{include file="part.tpl"}{block name="sidebar"}OUT{/block}',
+        ] + $plain, 'TITLE', ['sidebar']];
+        yield 'nested block shadowed by intermediate replacement' => [[
+            'page' => '{extends file="middle.tpl"}{block name="sidebar"}OUT{/block}',
+            'middle' => '{extends file="base.tpl"}{block name="body"}MID{/block}',
+            'base' => '{block name="body"}{block name="sidebar"}DEFAULT{/block}{/block}',
+        ], 'MID', ['sidebar']];
+        yield 'only a replaced body contains an unresolved include' => [[
+            'page' => '{extends file="base.tpl"}{block name="body"}TITLE{/block}{block name="sidebar"}OUT{/block}',
+            'base' => '{block name="body"}{include file=$dynamic}{/block}',
+        ], 'TITLE', ['sidebar']];
+        yield 'conditional replacement can be skipped' => [[
+            'page' => '{extends file="base.tpl"}{if false}{block name="body"}ALT{/block}{/if}{block name="sidebar"}OUT{/block}',
+        ] + $withDefault, 'OUT', []];
+        yield 'conditional include may leave inheritance uninitialized' => [[
+            'base' => '{if false}{include file="skip.tpl"}{/if}{include file="part.tpl"}',
+            'skip' => '{block name="thing"}X{/block}',
+        ] + $layout, 'OUT', []];
+        yield 'nested target preserved by intermediate append' => [[
+            'page' => '{extends file="middle.tpl"}{block name="content"}READY{/block}',
+            'middle' => '{extends file="base.tpl"}{block name="body" append}{block name="toolbar"}Menu{/block}{/block}',
+            'base' => '{block name="body"}{block name="content"}OK{/block}{/block}',
+        ], 'READYMenu', []];
+        yield 'plain and independent includes in the same page' => [[
+            'page' => '{extends file="base.tpl"}{block name="sidebar"}a{/block}{block name="inner"}b{/block}',
+            'base' => '{block name="title"}t{/block}{include file="wrap.tpl"}',
+            'wrap' => '{include file="part.tpl"}{include file="wrap2.tpl"}',
+            'wrap2' => '{include file="layout.tpl"}',
+            'layout' => '{extends file="root.tpl"}{block name="body"}{block name="inner"}x{/block}{/block}',
+            'root' => '{block name="body"}{/block}',
+        ] + $plain, 'tax', ['inner']];
+        yield 'replaced intermediate layout' => [[
+            'page' => '{extends file="middle.tpl"}{block name="body"}TITLE{/block}{block name="sidebar"}OUT{/block}',
+            'middle' => '{extends file="base.tpl"}{block name="body"}{include file="part.tpl"}{/block}',
+            'base' => '{block name="body"}DEFAULT{/block}',
+        ] + $plain, 'TITLE', ['sidebar']];
+    }
+
+    #[DataProvider('pages')]
+    public function testRenderedBlocks(array $templates, string $expected, array $unknown): void
+    {
+        foreach ($templates as $name => $source) {
+            file_put_contents("{$this->dir}/{$name}.tpl", $source);
+        }
+
+        // Opt in with an isolated Smarty 5 installation. Only render the
+        // fixed fixtures above, never templates from the scanned project.
+        if ($autoload = getenv('SMARTYLINT_SMARTY_AUTOLOAD')) {
+            require_once $autoload;
+            $smarty = new \Smarty\Smarty();
+            $smarty->setTemplateDir($this->dir);
+            $smarty->setCompileDir($this->dir . '/compiled');
+            self::assertSame($expected, $smarty->fetch('page.tpl'), $smarty::SMARTY_VERSION);
+        }
+
+        $engine = new LintEngine();
+        $issues = $engine->lintFile($this->dir . '/page.tpl');
+        self::assertSame(array_fill(0, count($unknown), 'block.unknownOverride'), array_column($issues, 'ruleId'));
+        foreach ($unknown as $index => $name) {
+            self::assertStringContainsString("'{$name}'", $issues[$index]->message);
+        }
+
+        if (isset($templates['part']) && str_starts_with($templates['part'], '{block name="sidebar"}')) {
+            $project = $engine->lintFiles(glob($this->dir . '/*.tpl'), true);
+            $unused = array_filter($project, static fn ($issue) =>
+                $issue->ruleId === 'block.neverOverridden' && basename($issue->path) === 'part.tpl');
+            self::assertCount(in_array('sidebar', $unknown, true) ? 1 : 0, $unused);
+        }
+    }
+
+    public function testUnusedBlocksDistinguishSameNameInUnrelatedTemplates(): void
+    {
+        $files = [
+            'base' => '{include file="wrap.tpl"}',
+            'wrap' => '{include file="part.tpl"}',
+            'part' => '{block name="sidebar"}A{/block}',
+            'other' => '{block name="sidebar"}B{/block}',
+            'page' => '{extends file="base.tpl"}{block name="sidebar"}OUT{/block}',
+        ];
+        foreach ($files as $name => $source) {
+            file_put_contents("{$this->dir}/{$name}.tpl", $source);
+        }
+        $issues = (new LintEngine())->lintFiles(glob($this->dir . '/*.tpl'), true);
+        self::assertSame(['block.neverOverridden'], array_column($issues, 'ruleId'));
+        self::assertSame(realpath($this->dir . '/other.tpl'), $issues[0]->path);
+    }
+}

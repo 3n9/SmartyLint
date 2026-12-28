@@ -67,7 +67,7 @@ final class Linter
         $this->modifierTypeMismatchEnabled = !in_array('modifiertypemismatch', $disabled, true);
 
         $this->blockOverrides = in_array('unknownblockoverride', $disabled, true)
-            ? null : new UnknownBlockOverrideAnalyzer($includeParser);
+            ? null : new UnknownBlockOverrideAnalyzer($includeParser, in_array('possibleblocktypo', $strict, true));
 
         $allWalkers = [
             'blockstructure'     => new BlockStructureWalker(),

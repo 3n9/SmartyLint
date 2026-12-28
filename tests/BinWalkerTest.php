@@ -115,6 +115,25 @@ final class BinWalkerTest extends LintTestCase
         self::assertSame([1, 2, 3], array_column($issues[0]['relatedLocations'], 'line'));
     }
 
+    public function testPossibleBlockTypoRequiresOptInAndOneClearSuggestion(): void
+    {
+        $base = $this->tpl('base.tpl', '{block name="content"}OK{/block}{include file=$dynamic}');
+        $page = $this->tpl('page.tpl', <<<'TPL'
+            {extends file="base.tpl"}
+            {block name="contnet"}typo{/block}
+            {block name="footer"}unrelated{/block}
+            TPL);
+        self::assertSame([], $this->runBinJson([$page]));
+        $issues = $this->runBinJson(['--enable', 'PossibleBlockTypo', $page]);
+        self::assertSame(['block.possibleTypo'], array_column($issues, 'ruleId'));
+        self::assertStringContainsString("Did you mean 'content'?", $issues[0]['message']);
+        self::assertSame(realpath($base), $issues[0]['relatedLocations'][0]['path']);
+
+        $this->tpl('base.tpl', '{block name="content"}OK{/block}');
+        $issues = $this->runBinJson(['--enable=PossibleBlockTypo', $page]);
+        self::assertSame(['block.unknownOverride', 'block.unknownOverride'], array_column($issues, 'ruleId'));
+    }
+
     public function testMissingTemplateIsOptInAndSearchPathsAreLocalToEachTag(): void
     {
         $path = $this->tpl('pages/home.tpl', <<<'TPL'

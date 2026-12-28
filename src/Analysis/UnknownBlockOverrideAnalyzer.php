@@ -11,8 +11,10 @@ use SmartyLint\IssueCollector;
 
 final class UnknownBlockOverrideAnalyzer
 {
-    public function __construct(private readonly IncludeParser $parser)
-    {
+    public function __construct(
+        private readonly IncludeParser $parser,
+        private readonly bool $reportPossibleTypos = false,
+    ) {
     }
 
     public function analyze(string $path, ParseResult $result, IssueCollector $issues): void
@@ -30,39 +32,25 @@ final class UnknownBlockOverrideAnalyzer
 
     private function checkOverrides(TemplateGraph $graph, string $path, IssueCollector $issues): void
     {
-        $known = [];
-        $chain = [$path => true];
-        $parent = $path;
-        while (isset($graph->extends[$parent])) {
-            $parent = $graph->extends[$parent];
-            $chain[$parent] = true;
-            foreach ($graph->blockDefinitions[$parent] as $block) {
-                $known[$block['name']] = ['path' => $parent] + $block;
-            }
-            // An intermediate layout can introduce new nested extension points.
-            foreach ($graph->blockOverrideLocations[$parent] as $block) {
-                if ($block['nested']) {
-                    $known[$block['name']] = ['path' => $parent] + $block;
-                }
-            }
+        $resolution = new BlockResolution($graph, $path);
+        if (!$resolution->complete && !$this->reportPossibleTypos) {
+            return;
         }
-
-        // Blocks in included templates can be overridden too.
-        foreach (array_diff_key($graph->blockDefinitions, $chain) as $included => $blocks) {
-            foreach ([...$blocks, ...$graph->blockOverrideLocations[$included]] as $block) {
-                $known[$block['name']] ??= ['path' => $included] + $block;
-            }
-        }
-
+        $known = $resolution->known;
         foreach ($graph->blockOverrideLocations[$path] as $block) {
             $name = $block['name'];
             if ($block['nested'] || isset($known[$name])) {
                 continue;
             }
 
-            $message = "No ancestor or included template declares block '{$name}'.";
-            $related = [];
             $suggestion = $this->closest($name, array_keys($known));
+            if (!$resolution->complete && $suggestion === null) {
+                continue;
+            }
+            $message = $resolution->complete
+                ? "No reachable block matches override '{$name}'."
+                : "Possible typo in block '{$name}'. Some template dependencies could not be checked.";
+            $related = [];
             if ($suggestion !== null) {
                 $message .= " Did you mean '{$suggestion}'?";
                 $declaration = $known[$suggestion];
@@ -73,7 +61,8 @@ final class UnknownBlockOverrideAnalyzer
                     'message' => "Block '{$suggestion}' declared here.",
                 ];
             }
-            $issues->add($path, $block['line'], $block['col'], 'WARNING', $message, 'block.unknownOverride', $related);
+            $ruleId = $resolution->complete ? 'block.unknownOverride' : 'block.possibleTypo';
+            $issues->add($path, $block['line'], $block['col'], 'WARNING', $message, $ruleId, $related);
         }
     }
 

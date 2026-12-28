@@ -15,48 +15,19 @@ final class UnusedBlockAnalyzer
     /** @return list<Issue> */
     public function analyze(TemplateGraph $graph): array
     {
-        // Build a map: parent → list of children that directly extend it.
-        /** @var array<string, list<string>> */
-        $children = [];
-        foreach ($graph->extends as $childPath => $parentPath) {
-            $children[$parentPath][] = $childPath;
+        $overridden = [];
+        foreach ($graph->extends as $child => $_parent) {
+            $resolution = new BlockResolution($graph, $child);
+            foreach ($resolution->overridden as $path => $names) {
+                $overridden[$path] = ($overridden[$path] ?? []) + $names;
+            }
         }
 
         $issues = [];
-
-        foreach ($graph->blockDefinitions as $parentPath => $definitions) {
-            if ($definitions === []) {
-                continue;
-            }
-
-            $directChildren = $children[$parentPath] ?? [];
-            if ($directChildren === []) {
-                // No child extends this parent — every block is unoverridden.
-                foreach ($definitions as $def) {
-                    $issues[] = $this->makeIssue($parentPath, $def);
-                }
-                continue;
-            }
-
-            // Collect overrides from all descendants, including grandchildren.
-            $overriddenNames = [];
-            $pending = $directChildren;
-            $visited = [$parentPath => true];
-            while ($pending !== []) {
-                $childPath = array_pop($pending);
-                if (isset($visited[$childPath])) {
-                    continue;
-                }
-                $visited[$childPath] = true;
-                foreach ($graph->blockOverrides[$childPath] ?? [] as $name) {
-                    $overriddenNames[$name] = true;
-                }
-                array_push($pending, ...($children[$childPath] ?? []));
-            }
-
+        foreach ($graph->blockDefinitions as $path => $definitions) {
             foreach ($definitions as $def) {
-                if (!isset($overriddenNames[$def['name']])) {
-                    $issues[] = $this->makeIssue($parentPath, $def);
+                if (!isset($overridden[$path][$def['name']])) {
+                    $issues[] = $this->makeIssue($path, $def);
                 }
             }
         }

@@ -29,6 +29,23 @@ final class CacheCorrectnessTest extends TestCase
         self::assertSame([], (new LintEngine(cache: $reloaded))->lintFile($page));
     }
 
+    public function testChangingIncludedLayoutInvalidatesBlockResolution(): void
+    {
+        $page = $this->tpl('page', '{extends file="base.tpl"}{block name="sidebar"}child{/block}');
+        $this->tpl('base', '{block name="body"}ok{/block}{include file="part.tpl"}');
+        $this->tpl('part', '{block name="sidebar"}default{/block}');
+        $this->tpl('root', '{block name="sidebar"}independent{/block}');
+        $cache = $this->tmp . '/blocks.json';
+        $engine = new LintEngine(cache: new LintCache($cache));
+        self::assertSame([], $engine->lintFile($page));
+        $engine->saveCache();
+        $this->tpl('part', '{extends file="root.tpl"}{block name="sidebar"}inner{/block}');
+        $engine = new LintEngine(cache: new LintCache($cache));
+        self::assertSame(['block.unknownOverride'], array_column($engine->lintFile($page), 'ruleId'));
+        $this->tpl('part', '{block name="sidebar"}restored{/block}');
+        self::assertSame([], $engine->lintFile($page));
+    }
+
     public function testReusedEngineRefreshesIncludedTemplates(): void
     {
         $parent = $this->tpl('parent', '{include file="child.tpl"}');
