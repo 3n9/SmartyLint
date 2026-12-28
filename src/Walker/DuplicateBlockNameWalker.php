@@ -37,26 +37,7 @@ final class DuplicateBlockNameWalker implements NodeWalker
             return;
         }
 
-        $nameArg = null;
-        foreach ($openTag->arguments as $argument) {
-            // Named: {block name="content"}
-            if ($argument->name !== null && strtolower($argument->name) === 'name') {
-                $nameArg = $argument;
-                break;
-            }
-
-            // Positional shorthand: {block 'content'}
-            if ($argument->name === null && $openTag->isShorthand) {
-                $nameArg = $argument;
-                break;
-            }
-        }
-
-        if ($nameArg === null) {
-            return;
-        }
-
-        $blockName = AstWalkerHelpers::stringLiteral($nameArg->value);
+        $blockName = AstWalkerHelpers::blockName($openTag);
         if ($blockName === null || $blockName === '') {
             return;
         }

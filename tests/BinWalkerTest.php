@@ -101,17 +101,39 @@ final class BinWalkerTest extends LintTestCase
 
     public function testMultipleMissingRequiredParamsAllReported(): void
     {
-        // Walker reads @param from the FIRST comment node only
-        // Put all @param annotations in a single comment block
         $inc  = $this->tpl('multi_req.tpl', implode("\n", [
             '{* @param string $name   Item name *}',
+            '{* @param int $value *}',
+            '{* @param bool $status *}',
             '<dt>{$name}</dt><dd>{$value} ({$status})</dd>',
         ]));
         // Provide no params at all
         $call = $this->tpl('multi_call.tpl', "{include file=\"{$inc}\"}");
 
         $issues = $this->runBinJson([$call]);
-        $this->assertHasIssue('WARNING', 'name', $issues);
+        $this->assertHasIssue('WARNING', 'parameters: name, value, status', $issues);
+        self::assertSame([1, 2, 3], array_column($issues[0]['relatedLocations'], 'line'));
+    }
+
+    public function testMissingTemplateIsOptInAndSearchPathsAreLocalToEachTag(): void
+    {
+        $path = $this->tpl('pages/home.tpl', <<<'TPL'
+            {extends file="base.tpl"}
+            {include file=$template}
+            {include file="db:card"}
+            {include file="cards/$id.tpl"}
+            {include "missing.tpl"}
+            TPL);
+        self::assertSame([], $this->runBinJson([$path]));
+        $issues = $this->runBinJson(['--enable', 'MissingTemplate', '--template-root', $this->tmpDir, $path]);
+        self::assertSame(['template.missing', 'template.missing'], array_column($issues, 'ruleId'));
+        self::assertSame([1, 5], array_column($issues, 'line'));
+        self::assertStringContainsString($this->tmpDir . '/missing.tpl, ' . dirname(realpath($path)) . '/missing.tpl', $issues[1]['message']);
+        self::assertStringNotContainsString('base.tpl', $issues[1]['message']);
+
+        $this->tpl('pages/missing.tpl', 'local fallback');
+        $this->tpl('base.tpl', 'root');
+        self::assertSame([], $this->runBinJson(['--enable=MissingTemplate', '--template-root', $this->tmpDir, $path]));
     }
 
     public function testIncludeWithNoAnnotationsRequiresNoParams(): void

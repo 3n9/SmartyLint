@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use SmartyAst\Ast\Node;
 use SmartyLint\IssueCollector;
 use SmartyLint\Linter;
+use SmartyLint\LintConfig;
 use SmartyLint\Issue;
 use SmartyLint\Output\CheckstyleFormatter;
 use SmartyLint\Output\SarifFormatter;
@@ -69,6 +70,50 @@ final class LinterTest extends TestCase
         self::assertSame(array_column($issues, 'ruleId'), array_column($run['results'], 'ruleId'));
         self::assertCount(count(array_unique($ids)), $run['tool']['driver']['rules']);
         self::assertStringContainsString('source="variable.unusedAssign"', (new CheckstyleFormatter())->format($issues));
+    }
+
+    public function testIncludeChecksArgumentTypesAtTheCallSite(): void
+    {
+        $child = $this->tpl('card', <<<'TPL'
+            {*
+             * @param array $rows
+             * @param bool $enabled
+             *}
+            {* @param string $caption *}
+            <table></table>
+            {* @param int $bodyOnly *}
+            TPL);
+        $path = $this->tpl('caller', <<<'TPL'
+            {* @param string $title *}
+            {* @param string $items *}
+            {include file="card.tpl" rows=$items enabled=true caption=$title}
+            {assign var="items" value=[]}
+            {include file="card.tpl" rows=$items enabled=$flag caption="Title"}
+            {include file="card.tpl" rows=[] enabled="yes" caption=42}
+            TPL);
+        $issues = (new Linter(config: new LintConfig(disabledRules: ['ModifierTypeMismatch'])))->lintFile($path);
+        self::assertSame(array_fill(0, 3, 'include.typeMismatch'), array_column($issues, 'ruleId'));
+        self::assertSame([3, 6, 6], array_column($issues, 'line'));
+        self::assertSame(26, $issues[0]->col);
+        self::assertStringContainsString("expects array, received string", $issues[0]->message);
+        $related = array_merge(...array_column($issues, 'relatedLocations'));
+        self::assertSame([2, 3, 5], array_column($related, 'line'));
+        self::assertSame(realpath($child), $related[0]['path']);
+        $result = json_decode((new SarifFormatter())->format($issues), true)['runs'][0]['results'][0];
+        self::assertSame(2, $result['relatedLocations'][0]['physicalLocation']['region']['startLine']);
+        self::assertSame([], (new Linter(config: new LintConfig(disabledRules: ['IncludeParameter'])))->lintFile($path));
+    }
+
+    public function testControlAttributesAndUnknownValuesAreNotTypeErrors(): void
+    {
+        $this->tpl('card', <<<'TPL'
+            {* @param string $assign *}
+            {* @param int $cache_id *}
+            {* @param Product $product *}
+            {* @param array $rows *}
+            TPL);
+        $page = $this->tpl('page', '{include file="card.tpl" assign="out" cache_id="abc" product=1 rows=$unknown}');
+        self::assertSame([], $this->linter->lintFile($page));
     }
 
     public function testCleanTemplateProducesNoIssues(): void

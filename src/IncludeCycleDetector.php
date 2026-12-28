@@ -6,7 +6,6 @@ namespace SmartyLint;
 
 use SmartyAst\Ast\Node;
 use SmartyAst\Ast\TagLike;
-use SmartyAst\Ast\TagNode;
 use SmartyAst\ParseResult;
 use SmartyLint\AstWalkerHelpers;
 
@@ -97,7 +96,7 @@ final class IncludeCycleDetector
     {
         $tag = $node instanceof TagLike ? $node->resolveTag() : null;
         if ($tag !== null && in_array(strtolower($tag->name), ['include', 'extends'], true)) {
-            $path = $this->extractIncludePath($tag, $baseDir);
+            $path = $this->includeParser->resolveTag($tag, $baseDir)['targetPath'];
             if ($path !== null) {
                 $edges[] = [
                     'target' => $path,
@@ -110,12 +109,5 @@ final class IncludeCycleDetector
         foreach (AstWalkerHelpers::childNodes($node) as $child) {
             $this->collectIncludeEdges($child, $baseDir, $edges);
         }
-    }
-
-    private function extractIncludePath(TagNode $tag, string $baseDir): ?string
-    {
-        $argNode = AstWalkerHelpers::fileArgNode($tag);
-        $literal = $argNode !== null ? AstWalkerHelpers::stringLiteral($argNode->value) : null;
-        return $literal !== null ? $this->includeParser->resolve($literal, $baseDir) : null;
     }
 }

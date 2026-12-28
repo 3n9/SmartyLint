@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace SmartyLint\Walker;
 
-use SmartyAst\Ast\LiteralExpressionNode;
-use SmartyAst\Ast\ArrayExpressionNode;
-use SmartyAst\Ast\UnaryExpressionNode;
 use SmartyAst\Ast\ModifierChainExpressionNode;
 use SmartyAst\Ast\Node;
-use SmartyAst\Ast\VariableExpressionNode;
+use SmartyLint\Analysis\TypeInferenceEngine;
 use SmartyLint\IssueCollector;
 
 /**
@@ -57,7 +54,7 @@ final class ModifierTypeMismatchWalker implements NodeWalker
 
     private function checkChain(ModifierChainExpressionNode $chain, string $path, IssueCollector $issues, array $types): void
     {
-        $baseType = $this->resolveBaseType($chain, $types);
+        $baseType = TypeInferenceEngine::expressionType($chain->base, $types);
 
         foreach ($chain->modifiers as $modifier) {
             $modifierName = strtolower($modifier->name);
@@ -82,33 +79,5 @@ final class ModifierTypeMismatchWalker implements NodeWalker
             }
             $baseType = in_array($modifierName, ['count', 'count_words'], true) ? 'int' : 'string';
         }
-    }
-
-    private function resolveBaseType(ModifierChainExpressionNode $chain, array $types): string
-    {
-        $base = $chain->base;
-        while ($base instanceof UnaryExpressionNode && $base->operator === 'group') {
-            $base = $base->expression;
-        }
-
-        if ($base instanceof ArrayExpressionNode) {
-            return 'array';
-        }
-
-        if ($base instanceof VariableExpressionNode) {
-            return $types[$base->name] ?? 'unknown';
-        }
-
-        if ($base instanceof LiteralExpressionNode) {
-            return match (true) {
-                is_string($base->value) => 'string',
-                is_int($base->value)    => 'int',
-                is_float($base->value)  => 'float',
-                is_bool($base->value)   => 'bool',
-                default                 => 'unknown',
-            };
-        }
-
-        return 'unknown';
     }
 }

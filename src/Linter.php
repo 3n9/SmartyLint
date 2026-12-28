@@ -15,6 +15,7 @@ use SmartyLint\Walker\DuplicateBlockNameWalker;
 use SmartyLint\Walker\EmptyBlockWalker;
 use SmartyLint\Walker\ExitAwareNodeWalker;
 use SmartyLint\Walker\IncludeParameterWalker;
+use SmartyLint\Walker\MissingTemplateWalker;
 use SmartyLint\Walker\NodeWalker;
 use SmartyLint\Walker\ModifierTypeMismatchWalker;
 use SmartyLint\Walker\RelativePathWalker;
@@ -79,6 +80,7 @@ final class Linter
 
         // Strict (opt-in) walkers — only added when explicitly enabled.
         $strictWalkers = [
+            'missingtemplate'    => new MissingTemplateWalker($includeParser),
             'unescapedvariable'  => new UnescapedVariableWalker(),
         ];
 
@@ -126,7 +128,10 @@ final class Linter
             }
 
             $this->unusedCaptureWalker->reset();
-            $this->includeParameterWalker->reset();
+            $typesAtNodes = $this->modifierTypeMismatchEnabled || in_array($this->includeParameterWalker, $this->walkers, true)
+                ? $this->typeInferenceEngine->inferAtNodes($result)
+                : [];
+            $this->includeParameterWalker->reset($typesAtNodes);
             $this->deepNestingWalker->reset();
             $this->duplicateBlockNameWalker->reset();
             $this->unusedAssignWalker->reset();
@@ -135,7 +140,6 @@ final class Linter
             // Build per-file walker list: reusable walkers + per-file ModifierTypeMismatchWalker.
             $perFileWalkers = $this->walkers;
             if ($this->modifierTypeMismatchEnabled) {
-                $typesAtNodes = $this->typeInferenceEngine->inferAtNodes($result);
                 $perFileWalkers[] = new ModifierTypeMismatchWalker([], $typesAtNodes);
             }
 

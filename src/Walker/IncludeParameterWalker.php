@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace SmartyLint\Walker;
 
-use SmartyAst\Ast\CommentNode;
 use SmartyAst\Ast\Node;
 use SmartyAst\Ast\TagNode;
-use SmartyAst\ParseResult;
+use SmartyLint\Analysis\TypeInferenceEngine;
 use SmartyLint\AstWalkerHelpers;
 use SmartyLint\IncludeParser;
 use SmartyLint\IssueCollector;
@@ -24,8 +23,13 @@ final class IncludeParameterWalker implements NodeWalker
         $this->includeParser = $includeParser;
     }
 
-    public function reset(): void
+    /** @var array<int,array<string,string>> */
+    private array $typesAtNodes = [];
+
+    /** @param array<int,array<string,string>> $typesAtNodes */
+    public function reset(array $typesAtNodes = []): void
     {
+        $this->typesAtNodes = $typesAtNodes;
         $this->dependencies = [];
     }
 
@@ -46,25 +50,21 @@ final class IncludeParameterWalker implements NodeWalker
 
     private function checkInclude(TagNode $tag, string $currentPath, IssueCollector $issues): void
     {
-        $fileArgNode = AstWalkerHelpers::fileArgNode($tag);
-        $includeFile = $fileArgNode !== null ? AstWalkerHelpers::stringLiteral($fileArgNode->value) : null;
-
-        if ($includeFile === null || $includeFile === '' || str_starts_with($includeFile, '$')) {
+        $lookup = $this->includeParser->resolveTag($tag, dirname($currentPath));
+        $includeFile = $lookup['literal'];
+        $includePath = $lookup['targetPath'];
+        if ($includePath === null) {
             return;
         }
 
         $provided = [];
         foreach ($tag->arguments as $argument) {
             $argName = $argument->name;
-            if ($argName !== null && strtolower($argName) !== 'file') {
-                $provided[] = $argName;
+            if ($argName !== null && !AstWalkerHelpers::isIncludeControl($argName)) {
+                $provided[$argName] = $argument;
             }
         }
 
-        $includePath = $this->includeParser->resolve($includeFile, dirname($currentPath));
-        if ($includePath === null) {
-            return;
-        }
         $this->dependencies[$includePath] = true;
 
         $result = $this->includeParser->parse($includePath);
@@ -72,16 +72,42 @@ final class IncludeParameterWalker implements NodeWalker
             return;
         }
 
-        $required = $this->requiredParamsFromParseResult($result);
-        if ($required === []) {
-            return;
-        }
-
         $missing = [];
-        foreach ($required as $param) {
-            $root = explode('.', $param)[0];
-            if (!in_array($root, $provided, true)) {
-                $missing[] = $param;
+        $declarations = [];
+        foreach (AstWalkerHelpers::parameters($result) as $name => $parameter) {
+            $root = explode('.', $name)[0];
+            if (AstWalkerHelpers::isIncludeControl($root)) {
+                continue;
+            }
+            $location = [
+                'path' => $includePath,
+                'line' => $parameter['line'],
+                'col' => $parameter['col'],
+                'message' => "Parameter '{$name}' declared here.",
+            ];
+            $argument = $provided[$root] ?? null;
+            if ($argument === null) {
+                $missing[] = $name;
+                $declarations[] = $location;
+                continue;
+            }
+
+            $expected = TypeInferenceEngine::normalizeType($parameter['type']);
+            if ($name !== $root || $expected === TypeInferenceEngine::TYPE_UNKNOWN) {
+                continue;
+            }
+            $types = $this->typesAtNodes[spl_object_id($argument->value)] ?? [];
+            $actual = TypeInferenceEngine::expressionType($argument->value, $types);
+            if ($actual !== TypeInferenceEngine::TYPE_UNKNOWN && $actual !== $expected) {
+                $issues->add(
+                    $currentPath,
+                    $argument->span->start->line,
+                    $argument->span->start->column,
+                    'WARNING',
+                    "Argument '{$name}' for '{$includeFile}' expects {$expected}, received {$actual}.",
+                    'include.typeMismatch',
+                    [$location],
+                );
             }
         }
 
@@ -93,31 +119,8 @@ final class IncludeParameterWalker implements NodeWalker
                 'WARNING',
                 "Include '{$includeFile}' is missing required parameters: " . implode(', ', $missing),
                 'include.missingParameter',
+                $declarations,
             );
         }
-    }
-
-    /** @return list<string> */
-    private function requiredParamsFromParseResult(ParseResult $result): array
-    {
-        $comments = array_values(array_filter($result->ast->children, static fn (Node $n): bool => $n instanceof CommentNode));
-        if ($comments === []) {
-            return [];
-        }
-
-        $first = $comments[0];
-        $params = [];
-        foreach ($first->annotations as $annotation) {
-            if ($annotation->name !== 'param') {
-                continue;
-            }
-
-            $name = $annotation->data['name'] ?? null;
-            if (is_string($name) && $name !== '') {
-                $params[] = $name;
-            }
-        }
-
-        return array_values(array_unique($params));
     }
 }

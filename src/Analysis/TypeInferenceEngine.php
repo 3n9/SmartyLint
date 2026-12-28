@@ -8,12 +8,13 @@ use SmartyAst\Ast\BinaryExpressionNode;
 use SmartyAst\Ast\BlockTagNode;
 use SmartyAst\Ast\VariableExpressionNode;
 use SmartyAst\Ast\ArrayExpressionNode;
-use SmartyAst\Ast\CommentNode;
+use SmartyAst\Ast\UnaryExpressionNode;
 use SmartyAst\Ast\ExpressionNode;
 use SmartyAst\Ast\LiteralExpressionNode;
 use SmartyAst\Ast\Node;
 use SmartyAst\Ast\TagNode;
 use SmartyAst\ParseResult;
+use SmartyLint\AstWalkerHelpers;
 
 /**
  * Infers variable types for a single template by walking the AST once.
@@ -32,14 +33,15 @@ final class TypeInferenceEngine
 
     /** @var array<int, array<string, string>> Types available before each expression. */
     private array $typesAtNodes = [];
-    private bool $seenComment = false;
 
     /** @return array<string, string> Types known at the end of the template. */
     public function infer(ParseResult $result): array
     {
         $types = [];
         $this->typesAtNodes = [];
-        $this->seenComment = false;
+        foreach (AstWalkerHelpers::parameters($result) as $name => $parameter) {
+            $types[$name] = self::normalizeType($parameter['type']);
+        }
         $this->walkNode($result->ast, $types);
         return $types;
     }
@@ -57,10 +59,6 @@ final class TypeInferenceEngine
         if ($node instanceof ExpressionNode) {
             $this->typesAtNodes[spl_object_id($node)] = $types;
         }
-        if ($node instanceof CommentNode && !$this->seenComment) {
-            $this->seenComment = true;
-            $this->processCommentAnnotations($node, $types);
-        }
         if ($node instanceof BlockTagNode) {
             $this->walkBlock($node, $types);
             return;
@@ -73,7 +71,7 @@ final class TypeInferenceEngine
             $this->processAssignTag($node, $types);
         }
         if ($node instanceof BinaryExpressionNode && $node->operator === '=' && $node->left instanceof VariableExpressionNode) {
-            $types[$node->left->name] = $this->inferExpressionType($node->right);
+            $types[$node->left->name] = self::expressionType($node->right, $types);
         }
     }
 
@@ -200,11 +198,18 @@ final class TypeInferenceEngine
             return;
         }
 
-        $types[$varName] = strtolower($tag->name) === 'append' ? self::TYPE_ARRAY : $this->inferExpressionType($valueExpr);
+        $types[$varName] = strtolower($tag->name) === 'append' ? self::TYPE_ARRAY : self::expressionType($valueExpr, $types);
     }
 
-    private function inferExpressionType(ExpressionNode $expr): string
+    /** @param array<string,string> $types */
+    public static function expressionType(ExpressionNode $expr, array $types = []): string
     {
+        while ($expr instanceof UnaryExpressionNode && $expr->operator === 'group') {
+            $expr = $expr->expression;
+        }
+        if ($expr instanceof VariableExpressionNode) {
+            return $types[$expr->name] ?? self::TYPE_UNKNOWN;
+        }
         if ($expr instanceof ArrayExpressionNode) {
             return self::TYPE_ARRAY;
         }
@@ -222,24 +227,9 @@ final class TypeInferenceEngine
         return self::TYPE_UNKNOWN;
     }
 
-    /** @param array<string, string> &$types */
-    private function processCommentAnnotations(CommentNode $comment, array &$types): void
+    public static function normalizeType(string $type): string
     {
-        foreach ($comment->annotations as $annotation) {
-            if ($annotation->name !== 'param') {
-                continue;
-            }
-            $rawType = strtolower((string) ($annotation->data['type'] ?? ''));
-            $varName = (string) ($annotation->data['name'] ?? '');
-            if ($varName !== '' && $rawType !== '') {
-                $types[$varName] = $this->normalizeType($rawType);
-            }
-        }
-    }
-
-    private function normalizeType(string $type): string
-    {
-        return match ($type) {
+        return match (strtolower($type)) {
             'integer'         => self::TYPE_INT,
             'double'          => self::TYPE_FLOAT,
             'boolean'         => self::TYPE_BOOL,

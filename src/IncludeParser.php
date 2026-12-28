@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmartyLint;
 
+use SmartyAst\Ast\TagNode;
 use SmartyAst\ParseResult;
 use SmartyAst\Parser\SmartyParser;
 
@@ -55,8 +56,34 @@ final class IncludeParser
 
     public function resolve(string $literal, string $baseDir): ?string
     {
-        if ($literal === '' || str_starts_with($literal, '$')) {
-            return null;
+        return $this->lookup($literal, $baseDir)['targetPath'];
+    }
+
+    /** @return array{literal:?string,targetPath:?string,reason:?string,tried:list<string>} */
+    public function resolveTag(TagNode $tag, string $baseDir): array
+    {
+        $argument = AstWalkerHelpers::fileArgNode($tag);
+        $literal = $argument === null ? null : AstWalkerHelpers::stringLiteral($argument->value);
+        return $this->lookup($literal, $baseDir);
+    }
+
+    /** @return array{literal:?string,targetPath:?string,reason:?string,tried:list<string>} */
+    private function lookup(?string $literal, string $baseDir): array
+    {
+        $result = ['literal' => $literal, 'targetPath' => null, 'reason' => null, 'tried' => []];
+        if ($literal === null || $literal === '' || str_starts_with($literal, '$')) {
+            $result['reason'] = 'dynamic';
+            return $result;
+        }
+        if (str_starts_with($literal, 'file:')) {
+            $literal = substr($literal, 5);
+        } elseif (preg_match('/^[a-zA-Z][a-zA-Z0-9_+.-]*:/', $literal)) {
+            $result['reason'] = 'unsupported-resource';
+            return $result;
+        }
+        if ($literal === '' || str_contains($literal, "\0") || str_starts_with($literal, '[')) {
+            $result['reason'] = 'unsupported-path';
+            return $result;
         }
 
         // Try templateRoot first (Smarty's template_dir), then relative to caller.
@@ -72,14 +99,23 @@ final class IncludeParser
 
         foreach ($candidates as $candidate) {
             $candidate = str_starts_with($candidate, '/') ? $candidate : getcwd() . '/' . $candidate;
+            // Collapse redundant ./ segments without resolving symlinks or
+            // removing .. segments, which can change the lookup and cache key.
+            $candidate = preg_replace('~/(?:\./)+~', '/', $candidate) ?? $candidate;
+            if (in_array($candidate, $result['tried'], true)) {
+                continue;
+            }
+            $result['tried'][] = $candidate;
             $this->resolutionDependencies[$candidate] = true;
             clearstatcache(true, $candidate);
             $resolved = realpath($candidate);
             if ($resolved !== false && is_file($resolved)) {
-                return $resolved;
+                $result['targetPath'] = $resolved;
+                return $result;
             }
         }
 
-        return null;
+        $result['reason'] = $this->templateRoot === null && $literal[0] !== '/' ? 'no-template-root' : 'missing';
+        return $result;
     }
 }
