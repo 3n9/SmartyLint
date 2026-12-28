@@ -31,9 +31,11 @@ final class UnknownBlockOverrideAnalyzer
     private function checkOverrides(TemplateGraph $graph, string $path, IssueCollector $issues): void
     {
         $known = [];
+        $chain = [$path => true];
         $parent = $path;
         while (isset($graph->extends[$parent])) {
             $parent = $graph->extends[$parent];
+            $chain[$parent] = true;
             foreach ($graph->blockDefinitions[$parent] as $block) {
                 $known[$block['name']] = ['path' => $parent] + $block;
             }
@@ -45,13 +47,20 @@ final class UnknownBlockOverrideAnalyzer
             }
         }
 
+        // Blocks in included templates can be overridden too.
+        foreach (array_diff_key($graph->blockDefinitions, $chain) as $included => $blocks) {
+            foreach ([...$blocks, ...$graph->blockOverrideLocations[$included]] as $block) {
+                $known[$block['name']] ??= ['path' => $included] + $block;
+            }
+        }
+
         foreach ($graph->blockOverrideLocations[$path] as $block) {
             $name = $block['name'];
             if ($block['nested'] || isset($known[$name])) {
                 continue;
             }
 
-            $message = "No ancestor declares block '{$name}'.";
+            $message = "No ancestor or included template declares block '{$name}'.";
             $related = [];
             $suggestion = $this->closest($name, array_keys($known));
             if ($suggestion !== null) {

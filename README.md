@@ -505,9 +505,9 @@ Plain filesystem paths and `file:` references are supported. Dynamic paths and c
 
 ### UnknownBlockOverride
 
-If a child overrides `contnet` while an ancestor declares `content`, `block.unknownOverride` warns at the child and links to the likely declaration. Tied suggestions are omitted. The check runs on individual files, follows ancestors and recognizes nested extension points introduced by intermediate layouts.
+If a child overrides `contnet` while an ancestor declares `content`, `block.unknownOverride` warns at the child and links to the likely declaration. Tied suggestions are omitted. The check runs on individual files, follows ancestors and recognizes nested extension points introduced by intermediate layouts. Blocks declared in templates included anywhere along the chain also count, because Smarty lets a child override them.
 
-A nested block can introduce a new name. The check only warns on top-level overrides and skips incomplete or cyclic inheritance chains. Disable with `"disabledRules": ["UnknownBlockOverride"]`.
+A nested block can introduce a new name. The check only warns on top-level overrides and skips cyclic inheritance chains and any chain with a parent or include that is dynamic, missing or not fully parsed. Disable with `"disabledRules": ["UnknownBlockOverride"]`.
 
 ### IncludeCycleDetector
 
@@ -593,7 +593,7 @@ Reports missing required arguments (`include.missingParameter`) and incompatible
 **Notes:**
 
 - Use one multiline comment or consecutive comments at the top of the template. Whitespace is allowed between comments. The first tag or non-whitespace content ends the declarations.
-- Literal values and variables are checked against `string`, `int`, `float`, `bool` and `array` at the include site. Unknown types do not cause mismatch warnings.
+- Literal values and variables are checked against `string`, `int`, `float`, `bool` and `array` at the include site. An `int` is accepted where `float` is declared. Unknown types do not cause mismatch warnings.
 - Smarty control attributes such as `assign` and `cache_id` are excluded. Both checks can be disabled with `"disabledRules": ["IncludeParameter"]`.
 - Parameters with defaults or optional ones should not use `@param` (or be excluded from the comment).
 

@@ -98,7 +98,9 @@ final class IncludeParameterWalker implements NodeWalker
             }
             $types = $this->typesAtNodes[spl_object_id($argument->value)] ?? [];
             $actual = TypeInferenceEngine::expressionType($argument->value, $types);
-            if ($actual !== TypeInferenceEngine::TYPE_UNKNOWN && $actual !== $expected) {
+            // PHP widens int to float, even in strict mode.
+            $widens = $expected === TypeInferenceEngine::TYPE_FLOAT && $actual === TypeInferenceEngine::TYPE_INT;
+            if ($actual !== TypeInferenceEngine::TYPE_UNKNOWN && $actual !== $expected && !$widens) {
                 $issues->add(
                     $currentPath,
                     $argument->span->start->line,

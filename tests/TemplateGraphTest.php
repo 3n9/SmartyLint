@@ -212,4 +212,13 @@ final class TemplateGraphTest extends TestCase
         $this->assertArrayHasKey($childPath, $decoded['extends']);
         $this->assertSame($parentPath, $decoded['extends'][$childPath]);
     }
+
+    public function testEmptyMapsAreEncodedAsJsonObjects(): void
+    {
+        $decoded = json_decode($this->graph([$this->tpl('plain', 'hello')])->toJson());
+        foreach (['extends', 'extendsLocations', 'parseProblems'] as $key) {
+            self::assertEquals(new \stdClass(), $decoded->{$key}, $key);
+        }
+        self::assertSame([], $decoded->unresolved);
+    }
 }

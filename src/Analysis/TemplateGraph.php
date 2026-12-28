@@ -32,7 +32,7 @@ final class TemplateGraph
     /** @var array<string,list<array{name:string,line:int,col:int,nested:bool}>> */
     public array $blockOverrideLocations = [];
 
-    /** @var array<string,true> */
+    /** @var array<string,true> Templates that may use blocks we cannot see. */
     private array $incompleteInheritance = [];
 
     /** @var array<string,true> Includes unresolved parents. */
@@ -118,8 +118,9 @@ final class TemplateGraph
     // ------------------------------------------------------------------
 
     /**
-     * Build just the ancestor chain for single-file linting. An incomplete
-     * chain cannot prove that a block name is unknown.
+     * Build the ancestor chain and every template it includes, for single-file
+     * linting. Smarty lets a child override blocks declared in those includes,
+     * so incomplete coverage cannot prove that a block name is unknown.
      */
     public static function inheritance(string $path, ParseResult $result, IncludeParser $parser): ?self
     {
@@ -134,7 +135,7 @@ final class TemplateGraph
                 return null;
             }
             if (!isset($graph->extends[$path])) {
-                return $graph;
+                break;
             }
             $path = $graph->extends[$path];
             $result = $parser->parse($path);
@@ -142,6 +143,27 @@ final class TemplateGraph
                 return null;
             }
         }
+
+        $pending = array_merge(...array_values($graph->includes));
+        while ($pending !== []) {
+            $path = array_pop($pending)['targetPath'];
+            if (isset($graph->includes[$path])) {
+                continue;
+            }
+            $result = $parser->parse($path);
+            if ($result === null || $result->diagnostics !== []) {
+                return null;
+            }
+            $graph->collectFromAst($path, $result, $parser);
+            if (isset($graph->incompleteInheritance[$path])) {
+                return null;
+            }
+            array_push($pending, ...$graph->includes[$path]);
+            if (isset($graph->extends[$path])) {
+                $pending[] = ['targetPath' => $graph->extends[$path]];
+            }
+        }
+        return $graph;
     }
 
     private function collectFromAst(string $path, ParseResult $result, IncludeParser $includeParser): void
@@ -179,7 +201,7 @@ final class TemplateGraph
     {
         if ($node instanceof TagNode) {
             $name = strtolower($node->name);
-            if ($name === 'extends') {
+            if ($name === 'extends' || $name === 'include') {
                 $this->processReference($path, $node, $includeParser);
             } elseif ($name === 'block') {
                 $this->processBlock($path, $node, $nested);
@@ -205,7 +227,6 @@ final class TemplateGraph
         $name = strtolower($node->name);
 
         match ($name) {
-            'include'  => $this->processReference($path, $node, $includeParser),
             'function' => $this->processFunction($path, $node),
             'call'     => $this->processCall($path, $node),
             default    => null,
@@ -227,9 +248,7 @@ final class TemplateGraph
         }
         if ($targetPath === null) {
             $this->uncertainUsage[$path] = true;
-            if ($kind === 'extends') {
-                $this->incompleteInheritance[$path] = true;
-            }
+            $this->incompleteInheritance[$path] = true;
             $this->unresolved[] = [
                 'path' => $path,
                 'kind' => $kind,
@@ -451,17 +470,18 @@ final class TemplateGraph
             ], $targets);
         }
 
+        // Cast path-keyed maps so they stay JSON objects when empty.
         $data = [
-            'includes'            => $includesData,
-            'extends'             => $this->extends,
-            'extendsLocations'    => $this->extendsLocations,
+            'includes'            => (object) $includesData,
+            'extends'             => (object) $this->extends,
+            'extendsLocations'    => (object) $this->extendsLocations,
             'unresolved'          => $this->unresolved,
-            'parseProblems'       => $this->parseProblems,
-            'blockOverrideLocations' => $this->blockOverrideLocations,
-            'blockDefinitions'    => $this->blockDefinitions,
-            'blockOverrides'      => $this->blockOverrides,
-            'functionDefinitions' => $this->functionDefinitions,
-            'functionCalls'       => $this->functionCalls,
+            'parseProblems'       => (object) $this->parseProblems,
+            'blockOverrideLocations' => (object) $this->blockOverrideLocations,
+            'blockDefinitions'    => (object) $this->blockDefinitions,
+            'blockOverrides'      => (object) $this->blockOverrides,
+            'functionDefinitions' => (object) $this->functionDefinitions,
+            'functionCalls'       => (object) $this->functionCalls,
         ];
 
         return json_encode($data, JSON_THROW_ON_ERROR | $flags);

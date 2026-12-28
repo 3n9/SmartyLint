@@ -144,6 +144,52 @@ final class LinterTest extends TestCase
         self::assertStringContainsString("Did you mean 'title'?", $issues[0]->message);
     }
 
+    public function testIntIsAcceptedForFloatParametersButNotTheReverse(): void
+    {
+        $this->tpl('card', '{* @param float $price *}{* @param int $count *}');
+        $page = $this->tpl('page', <<<'TPL'
+            {assign var="whole" value=2}
+            {include file="card.tpl" price=1 count=1}
+            {include file="card.tpl" price=$whole count=$whole}
+            {include file="card.tpl" price="1" count=1.5}
+            TPL);
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['include.typeMismatch', 'include.typeMismatch'], array_column($issues, 'ruleId'));
+        self::assertSame([4, 4], array_column($issues, 'line'));
+    }
+
+    public function testBlocksInIncludedTemplatesCanBeOverridden(): void
+    {
+        $this->tpl('part', '{block name="sidebar"}default{/block}');
+        $this->tpl('wrap', '{include file="part.tpl"}{include file="wrap2.tpl"}');
+        $this->tpl('wrap2', '{include file="layout.tpl"}');
+        $this->tpl('layout', '{extends file="root.tpl"}{block name="body"}{block name="inner"}x{/block}{/block}');
+        $this->tpl('root', '{block name="body"}{/block}');
+        $this->tpl('base', '{block name="title"}t{/block}{include file="wrap.tpl"}');
+        $page = $this->tpl('page', '{extends file="base.tpl"}{block name="sidebar"}a{/block}{block name="inner"}b{/block}');
+        self::assertSame([], $this->linter->lintFile($page));
+
+        $this->tpl('page', '{extends file="base.tpl"}{block name="sidebra"}a{/block}');
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['block.unknownOverride'], array_column($issues, 'ruleId'));
+        self::assertStringEndsWith('part.tpl', $issues[0]->relatedLocations[0]['path']);
+
+        // The page's own include can introduce the block as well.
+        $this->tpl('base', '{block name="title"}t{/block}');
+        $this->tpl('page', '{extends file="base.tpl"}{block name="title"}{include file="part.tpl"}{/block}{block name="sidebar"}a{/block}');
+        self::assertSame([], $this->linter->lintFile($page));
+    }
+
+    public function testUnresolvedIncludesSuppressUnknownOverrideWarnings(): void
+    {
+        $page = $this->tpl('page', '{extends file="base.tpl"}{block name="other"}a{/block}');
+        $this->tpl('partial', '{include file=$dynamic}');
+        foreach (['{include file=$dynamic}', '{include file="missing.tpl"}', '{include file="partial.tpl"}'] as $include) {
+            $this->tpl('base', '{block name="title"}t{/block}' . $include);
+            self::assertNotContains('block.unknownOverride', array_column($this->linter->lintFile($page), 'ruleId'));
+        }
+    }
+
     public function testAmbiguousNamesAndIncompleteInheritanceAreConservative(): void
     {
         $page = $this->tpl('page', '{extends file="base.tpl"}{block name="cats"}ok{/block}');
