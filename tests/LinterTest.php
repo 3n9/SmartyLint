@@ -116,6 +116,48 @@ final class LinterTest extends TestCase
         self::assertSame([], $this->linter->lintFile($page));
     }
 
+    public function testTypoPointsToChildAndSuggestsGrandparentBlock(): void
+    {
+        $base = $this->tpl('base', '{block name="body"}{block name="content"}OK{/block}{/block}');
+        $this->tpl('layout', '{extends file="base.tpl"}{block name="body"}{block name="toolbar"}Menu{/block}{/block}');
+        $page = $this->tpl('page', <<<'TPL'
+            {extends file="layout.tpl"}
+            {block name="toolbar"}custom{/block}
+            {block name="contnet"}page{/block}
+            TPL);
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['block.unknownOverride'], array_column($issues, 'ruleId'));
+        self::assertSame(3, $issues[0]->line);
+        self::assertStringContainsString("Did you mean 'content'?", $issues[0]->message);
+        self::assertSame(realpath($base), $issues[0]->relatedLocations[0]['path']);
+        self::assertSame([], (new Linter(config: new LintConfig(disabledRules: ['UnknownBlockOverride'])))->lintFile($page));
+        $this->tpl('page', '{extends file="layout.tpl"}{block name="content"}OK{/block}');
+        self::assertSame([], $this->linter->lintFile($page));
+    }
+
+    public function testUnquotedAndShorthandBlockNamesParticipateInInheritance(): void
+    {
+        $this->tpl('base', '{block name=title}OK{/block}');
+        $page = $this->tpl('page', '{extends "base.tpl"}{block titel}bad{/block}');
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['block.unknownOverride'], array_column($issues, 'ruleId'));
+        self::assertStringContainsString("Did you mean 'title'?", $issues[0]->message);
+    }
+
+    public function testAmbiguousNamesAndIncompleteInheritanceAreConservative(): void
+    {
+        $page = $this->tpl('page', '{extends file="base.tpl"}{block name="cats"}ok{/block}');
+        $this->tpl('base', '{block name="caps"}a{/block}{block name="cars"}b{/block}');
+        $issues = $this->linter->lintFile($page);
+        self::assertSame(['block.unknownOverride'], array_column($issues, 'ruleId'));
+        self::assertSame([], $issues[0]->relatedLocations);
+        self::assertStringNotContainsString('Did you mean', $issues[0]->message);
+        foreach (['{extends file="missing.tpl"}', '{extends file=$parent}', '{extends file="page.tpl"}', '{if $bad}'] as $source) {
+            $this->tpl('base', $source);
+            self::assertNotContains('block.unknownOverride', array_column($this->linter->lintFile($page), 'ruleId'));
+        }
+    }
+
     public function testCleanTemplateProducesNoIssues(): void
     {
         $path = $this->tpl('clean', '<p>{$name|escape}</p>');

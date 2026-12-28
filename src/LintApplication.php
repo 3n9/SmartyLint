@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SmartyLint;
 
+use SmartyAst\Parser\SmartyParser;
+use SmartyLint\Analysis\TemplateGraph;
 use SmartyLint\Output\CheckstyleFormatter;
 use SmartyLint\Output\JsonFormatter;
 use SmartyLint\Output\OutputFormatter;
@@ -30,6 +32,8 @@ final class LintApplication
         $templateRoot = null;
         $maxScanDepth = null;
         $strictRules = [];
+        $graphMode = null;
+        $graphValue = null;
 
         for ($i = 0, $n = count($args); $i < $n; $i++) {
             $arg = $args[$i];
@@ -43,6 +47,17 @@ final class LintApplication
                 $format = $args[++$i] ?? 'text';
             } elseif (str_starts_with($arg, '--format=')) {
                 $format = substr($arg, 9);
+            } elseif (preg_match('/^--(graph|dependencies|dependents)(?:=(.*))?$/', $arg, $match)) {
+                if ($graphMode !== null) {
+                    fwrite(STDERR, "Choose one of --graph, --dependencies or --dependents.\n");
+                    return 1;
+                }
+                $graphMode = $match[1];
+                $graphValue = $match[2] ?? $args[++$i] ?? '';
+                if ($graphValue === '' || str_starts_with($graphValue, '-') || ($graphMode === 'graph' && $graphValue !== 'json')) {
+                    fwrite(STDERR, "Expected --graph=json, --dependencies <file> or --dependents <file>.\n");
+                    return 1;
+                }
             } elseif ($arg === '--find-unused') {
                 $findUnused = true;
             } elseif ($arg === '--recursive' || $arg === '-r') {
@@ -80,6 +95,11 @@ final class LintApplication
             }
         }
 
+        if ($graphMode !== null && ($findUnused || $errorsOnly || !in_array($format, ['json', 'text'], true))) {
+            fwrite(STDERR, "Graph queries support text or JSON and cannot be combined with lint filters.\n");
+            return 1;
+        }
+
         if ($paths === []) {
             $this->printUsage();
             return 1;
@@ -100,7 +120,7 @@ final class LintApplication
         $cwd = getcwd();
         $cachePathBase = is_string($cwd) ? $cwd : __DIR__;
         // If --template-root is given it defines the project root, so look for
-        // the config file there first; fall back to cwd.
+        // the config file there instead of in the working directory.
         $configBase = ($templateRoot !== null && is_dir($templateRoot))
             ? realpath($templateRoot)
             : $cachePathBase;
@@ -155,6 +175,10 @@ final class LintApplication
         // ----------------------------------------------------------------
         // Run linting
         // ----------------------------------------------------------------
+        if ($graphMode !== null) {
+            return $this->queryGraph($filesToLint, $config, $graphMode, $graphValue, $format);
+        }
+
         $configFingerprint = $config->fingerprint();
         $cacheFile = sys_get_temp_dir() . '/smartylint-' . md5($cachePathBase) . '.json';
         $cache = new LintCache($cacheFile, $configFingerprint);
@@ -172,6 +196,48 @@ final class LintApplication
         echo $formatter->format($issues);
 
         return $issues === [] ? 0 : 1;
+    }
+
+    /** @param list<string> $files */
+    private function queryGraph(array $files, LintConfig $config, string $mode, string $value, string $format): int
+    {
+        $parser = new IncludeParser(new SmartyParser(), $config->templateRoot);
+        $graph = TemplateGraph::build($files, $parser, restrictToScan: true);
+        $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
+        if ($mode === 'graph') {
+            echo $graph->toJson($flags) . PHP_EOL;
+            return 0;
+        }
+
+        $path = realpath($value);
+        if ($path === false || !isset($graph->includes[$path])) {
+            fwrite(STDERR, "{$value}: query target is not in the scanned templates.\n");
+            return 1;
+        }
+
+        $rows = $graph->relationships($path, $mode === 'dependents');
+        if ($format === 'json') {
+            echo json_encode($rows, $flags | JSON_THROW_ON_ERROR) . PHP_EOL;
+        } else {
+            $prefix = getcwd() . DIRECTORY_SEPARATOR;
+            $display = static fn (string $file): string => str_starts_with($file, $prefix)
+                ? substr($file, strlen($prefix)) : $file;
+            foreach ($rows as $row) {
+                printf(
+                    "[%s] %s:%d:%d %s %s\n",
+                    $row['depth'] === 1 ? 'direct' : 'depth ' . $row['depth'],
+                    $display($row['source']),
+                    $row['line'],
+                    $row['col'],
+                    $row['kind'],
+                    $display($row['targetPath']),
+                );
+            }
+        }
+        if ($graph->unresolved !== [] || $graph->parseProblems !== []) {
+            fwrite(STDERR, "Partial graph. Use --graph=json to inspect unresolved references and parse problems.\n");
+        }
+        return 0;
     }
 
     private function resolveFormatter(string $format): ?OutputFormatter
@@ -192,6 +258,9 @@ final class LintApplication
         fwrite(STDERR, "  --recursive, -r         Recursively scan directories for .tpl files\n");
         fwrite(STDERR, "  --format <fmt>          Output format: text (default), json, sarif, checkstyle\n");
         fwrite(STDERR, "  --json                  Alias for --format json\n");
+        fwrite(STDERR, "  --dependencies <file>   List templates the file includes or extends transitively\n");
+        fwrite(STDERR, "  --dependents <file>     List templates that depend on the file transitively\n");
+        fwrite(STDERR, "  --graph=json            Export the scanned template graph and unresolved references\n");
         fwrite(STDERR, "  --find-unused           Run project-wide unused-code analysis\n");
         fwrite(STDERR, "  --errors-only           Suppress warnings; only report errors\n");
         fwrite(STDERR, "  --exclude <pattern>     Exclude files matching glob pattern (repeatable)\n");

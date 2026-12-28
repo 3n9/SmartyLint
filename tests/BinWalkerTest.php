@@ -136,6 +136,67 @@ final class BinWalkerTest extends LintTestCase
         self::assertSame([], $this->runBinJson(['--enable=MissingTemplate', '--template-root', $this->tmpDir, $path]));
     }
 
+    public function testGraphQueryDirectionsAndCoverage(): void
+    {
+        $base = $this->tpl('base.tpl', 'base');
+        $mid = $this->tpl('mid.tpl', '{extends file="base.tpl"}');
+        $page = $this->tpl('page.tpl', <<<'TPL'
+            {include file="mid.tpl"}
+            {include file=$dynamic}
+            {include file="db:card"}
+            {include file="broken.tpl"}
+            {include file="skip.tpl"}
+            TPL);
+        $this->tpl('skip.tpl', 'excluded');
+        $scan = ['-r', $this->tmpDir, '--template-root', $this->tmpDir, '--exclude=skip.tpl'];
+        [$exit, $json] = $this->runBin([...$scan, '--graph=json']);
+        self::assertSame(0, $exit);
+        $graph = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        self::assertCount(3, $graph['includes']);
+        self::assertSame(['dynamic', 'unsupported-resource', 'missing', 'outside-scan'], array_column($graph['unresolved'], 'reason'));
+        self::assertSame(['line' => 1, 'col' => 1], $graph['extendsLocations'][realpath($mid)]);
+
+        [$exit, $out, $err] = $this->runBin([...$scan, '--dependents', $base, '--json']);
+        self::assertSame(0, $exit);
+        self::assertStringContainsString('Partial graph', $err);
+        $rows = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([realpath($mid), realpath($page)], array_column($rows, 'path'));
+        self::assertSame(['extends', 'include'], array_column($rows, 'kind'));
+        self::assertSame([1, 2], array_column($rows, 'depth'));
+        [$exit, $text] = $this->runBin([...$scan, '--dependencies=' . $page]);
+        self::assertSame(0, $exit);
+        self::assertStringContainsString('mid.tpl:1:1 extends', $text);
+        self::assertStringContainsString('page.tpl:1:1 include', $text);
+        self::assertStringNotContainsString('skip.tpl', $text);
+    }
+
+    public function testGraphQueryRejectsBadTargetsOrConflictingOptions(): void
+    {
+        $file = $this->tpl('query.tpl', 'hello');
+        foreach ([
+            ['--dependencies', $file . '.absent'],
+            ['--dependencies', $file, '--dependents', $file],
+            ['--graph=xml'],
+            ['--graph=json', '--find-unused'],
+            ['--dependents'],
+        ] as $options) {
+            [$exit, $out, $err] = $this->runBin([$file, ...$options]);
+            self::assertSame(1, $exit);
+            self::assertSame('', $out);
+            self::assertNotEmpty($err);
+        }
+    }
+
+    public function testDashboardContractAndReverseQuery(): void
+    {
+        $scan = ['--template-root', 'project'];
+        [$exit, $output] = $this->runBin([...$scan, '--enable=MissingTemplate', 'project/pages/dashboard.tpl']);
+        self::assertSame(0, $exit, $output);
+        $rows = $this->runBinJson([...$scan, '-r', 'project', '--dependents', 'project/partials/table.tpl']);
+        self::assertSame([$this->fixture('project/pages/dashboard.tpl')], array_column($rows, 'path'));
+        self::assertSame(13, $rows[0]['line']);
+    }
+
     public function testIncludeWithNoAnnotationsRequiresNoParams(): void
     {
         $inc  = $this->tpl('no_annot.tpl', '<p>{$x}</p>');

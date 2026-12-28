@@ -49,6 +49,29 @@ final class TemplateGraphTest extends TestCase
     // getDependents()
     // -------------------------------------------------------------------------
 
+    public function testEquivalentRootAndCallerProduceOneLookup(): void
+    {
+        $path = $this->tpl('page', '{include file="file:missing.tpl"}');
+        $parser = new IncludeParser(new SmartyParser(), realpath($this->tmp) . '/.');
+        $graph = TemplateGraph::build([$path], $parser);
+        self::assertSame([realpath($this->tmp) . '/missing.tpl'], $graph->unresolved[0]['tried']);
+        $this->tpl('missing', 'ok');
+        self::assertSame([], TemplateGraph::build([$path], $parser)->unresolved);
+    }
+
+    public function testQueriesDeduplicateDiamondAndExcludeOriginInCycle(): void
+    {
+        $a = $this->tpl('a', '{include file="b.tpl"}{include file="c.tpl"}');
+        $b = $this->tpl('b', '{include file="d.tpl"}');
+        $c = $this->tpl('c', '{extends file="d.tpl"}');
+        $d = $this->tpl('d', '{include file="a.tpl"}');
+        $g = $this->graph([$d, $b, $a, $c]);
+        self::assertSame(array_map('realpath', [$b, $c, $d]), $g->getDependencies(realpath($a)));
+        self::assertSame(array_map('realpath', [$a, $b, $c]), $g->getDependents(realpath($d)));
+        self::assertSame([1, 1, 2], array_column($g->relationships(realpath($a)), 'depth'));
+        self::assertSame($g->toJson(), $this->graph([$a, $b, $c, $d])->toJson());
+    }
+
     public function testGetDependentsDirectInclude(): void
     {
         $a = $this->tpl('a', '{include file="b.tpl"}');

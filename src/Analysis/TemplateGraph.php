@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmartyLint\Analysis;
 
+use SmartyAst\Ast\BlockTagNode;
 use SmartyAst\Ast\Node;
 use SmartyAst\Ast\TagNode;
 use SmartyAst\ParseResult;
@@ -21,6 +22,29 @@ final class TemplateGraph
 
     /** @var array<string, string> child → parent */
     public array $extends = [];
+
+    /** @var array<string,array{line:int,col:int}> */
+    public array $extendsLocations = [];
+
+    /** @var list<array{path:string,kind:string,line:int,col:int,literal:?string,reason:string,tried:list<string>}> */
+    public array $unresolved = [];
+
+    /** @var array<string,list<array{name:string,line:int,col:int,nested:bool}>> */
+    public array $blockOverrideLocations = [];
+
+    /** @var array<string,true> */
+    private array $incompleteInheritance = [];
+
+    /** @var array<string,true> Includes unresolved parents. */
+    private array $hasParent = [];
+
+    private bool $inheritanceOnly = false;
+
+    /** @var array<string,true>|null */
+    private ?array $scanScope = null;
+
+    /** @var array<string,string> */
+    public array $parseProblems = [];
 
     /** @var array<string, list<array{name:string, line:int, col:int}>> */
     public array $blockDefinitions = [];
@@ -43,30 +67,32 @@ final class TemplateGraph
     /**
      * @param list<string> $paths Absolute paths to all templates to analyse.
      */
-    public static function build(array $paths, IncludeParser $includeParser): self
+    public static function build(array $paths, IncludeParser $includeParser, bool $restrictToScan = false): self
     {
         // Normalize all paths so keys are consistent with realpath-resolved values.
         $paths = array_values(array_filter(array_map(
             static fn (string $p): string|false => realpath($p),
             $paths,
         )));
+        $paths = array_unique($paths);
+        sort($paths);
         $graph = new self();
+
+        if ($restrictToScan) {
+            $graph->scanScope = array_fill_keys($paths, true);
+        }
 
         // First pass: parse every file and collect everything except shorthand
         // function calls (which require the complete function-definition set).
         foreach ($paths as $path) {
             $result = $includeParser->parse($path);
             if ($result === null) {
+                $graph->parseProblems[$path] = 'unreadable';
                 continue;
             }
-
-            $graph->includes[$path] = [];
-            $graph->blockDefinitions[$path] = [];
-            $graph->blockOverrides[$path] = [];
-            $graph->functionDefinitions[$path] = [];
-            $graph->functionCalls[$path] = [];
-            $graph->variablesUsed[$path] = [];
-            $graph->uncertainUsage[$path] = $result->diagnostics !== [];
+            if ($result->diagnostics !== []) {
+                $graph->parseProblems[$path] = 'parser-diagnostics';
+            }
 
             $graph->collectFromAst($path, $result, $includeParser);
         }
@@ -91,21 +117,78 @@ final class TemplateGraph
     // First-pass collection
     // ------------------------------------------------------------------
 
-    private function collectFromAst(string $path, ParseResult $result, IncludeParser $includeParser): void
+    /**
+     * Build just the ancestor chain for single-file linting. An incomplete
+     * chain cannot prove that a block name is unknown.
+     */
+    public static function inheritance(string $path, ParseResult $result, IncludeParser $parser): ?self
     {
-        $this->walkNode($path, $result->ast, $includeParser);
-    }
-
-    private function walkNode(string $path, Node $node, IncludeParser $includeParser): void
-    {
-        $this->processNode($path, $node, $includeParser);
-        foreach ($node->children() as $child) {
-            $this->walkNode($path, $child, $includeParser);
+        $graph = new self();
+        $graph->inheritanceOnly = true;
+        while (true) {
+            if (isset($graph->includes[$path]) || $result->diagnostics !== []) {
+                return null;
+            }
+            $graph->collectFromAst($path, $result, $parser);
+            if (isset($graph->incompleteInheritance[$path])) {
+                return null;
+            }
+            if (!isset($graph->extends[$path])) {
+                return $graph;
+            }
+            $path = $graph->extends[$path];
+            $result = $parser->parse($path);
+            if ($result === null) {
+                return null;
+            }
         }
     }
 
-    private function processNode(string $path, Node $node, IncludeParser $includeParser): void
+    private function collectFromAst(string $path, ParseResult $result, IncludeParser $includeParser): void
     {
+        $this->includes[$path] = [];
+        $this->blockDefinitions[$path] = [];
+        $this->blockOverrides[$path] = [];
+        $this->blockOverrideLocations[$path] = [];
+        $this->functionDefinitions[$path] = [];
+        $this->functionCalls[$path] = [];
+        $this->variablesUsed[$path] = [];
+        $this->uncertainUsage[$path] = $result->diagnostics !== [];
+        $this->walkNode($path, $result->ast, $includeParser);
+        if (isset($this->hasParent[$path])) {
+            $this->blockOverrides[$path] = array_column($this->blockOverrideLocations[$path], 'name');
+        } else {
+            foreach ($this->blockOverrideLocations[$path] as $block) {
+                unset($block['nested']);
+                $this->blockDefinitions[$path][] = $block;
+            }
+            $this->blockOverrideLocations[$path] = [];
+        }
+    }
+
+    private function walkNode(string $path, Node $node, IncludeParser $includeParser, bool $nested = false): void
+    {
+        $this->processNode($path, $node, $includeParser, $nested);
+        foreach ($node->children() as $child) {
+            $inside = $nested || ($node instanceof BlockTagNode && strtolower($node->openTag->name) === 'block' && $child !== $node->openTag);
+            $this->walkNode($path, $child, $includeParser, $inside);
+        }
+    }
+
+    private function processNode(string $path, Node $node, IncludeParser $includeParser, bool $nested): void
+    {
+        if ($node instanceof TagNode) {
+            $name = strtolower($node->name);
+            if ($name === 'extends') {
+                $this->processReference($path, $node, $includeParser);
+            } elseif ($name === 'block') {
+                $this->processBlock($path, $node, $nested);
+            }
+        }
+        if ($this->inheritanceOnly) {
+            return;
+        }
+
         // Collect variable usage from print expressions and tag arguments.
         foreach (AstWalkerHelpers::nodeExpressions($node) as $expression) {
             foreach (AstWalkerHelpers::expressionVariablePaths($expression) as $v) {
@@ -122,64 +205,57 @@ final class TemplateGraph
         $name = strtolower($node->name);
 
         match ($name) {
-            'include'  => $this->processInclude($path, $node, $includeParser),
-            'extends'  => $this->processExtends($path, $node, $includeParser),
-            'block'    => $this->processBlock($path, $node),
+            'include'  => $this->processReference($path, $node, $includeParser),
             'function' => $this->processFunction($path, $node),
             'call'     => $this->processCall($path, $node),
             default    => null,
         };
     }
 
-    private function processInclude(string $path, TagNode $tag, IncludeParser $includeParser): void
+    private function processReference(string $path, TagNode $tag, IncludeParser $includeParser): void
     {
-        $fileArgNode = AstWalkerHelpers::fileArgNode($tag);
-        if ($fileArgNode === null) {
-            $this->uncertainUsage[$path] = true;
-            return;
+        $kind = strtolower($tag->name);
+        if ($kind === 'extends') {
+            $this->hasParent[$path] = true;
         }
-        $literal = AstWalkerHelpers::stringLiteral($fileArgNode->value);
-        if ($literal === null || $literal === '') {
+        $position = ['line' => $tag->span->start->line, 'col' => $tag->span->start->column];
+        $lookup = $includeParser->resolveTag($tag, dirname($path));
+        $targetPath = $lookup['targetPath'];
+        if ($targetPath !== null && $this->scanScope !== null && !isset($this->scanScope[$targetPath])) {
+            $targetPath = null;
+            $lookup['reason'] = 'outside-scan';
+        }
+        if ($targetPath === null) {
             $this->uncertainUsage[$path] = true;
+            if ($kind === 'extends') {
+                $this->incompleteInheritance[$path] = true;
+            }
+            $this->unresolved[] = [
+                'path' => $path,
+                'kind' => $kind,
+                'literal' => $lookup['literal'],
+                'reason' => $lookup['reason'],
+                'tried' => $lookup['tried'],
+            ] + $position;
             return;
         }
 
-        $targetPath = $includeParser->resolve($literal, dirname($path));
-        if ($targetPath === null) {
-            $this->uncertainUsage[$path] = true;
+        if ($kind === 'extends') {
+            if (isset($this->extends[$path])) {
+                $this->incompleteInheritance[$path] = true;
+            }
+            $this->extends[$path] = $targetPath;
+            $this->extendsLocations[$path] = $position;
             return;
         }
 
         $args = [];
         foreach ($tag->arguments as $arg) {
-            $argName = $arg->name;
-            if ($argName !== null && !in_array(strtolower($argName), ['file', 'assign', 'scope', 'cache_lifetime', 'compile_id', 'cache_id', 'caching', 'nocache', 'inline'], true)) {
-                $args[$argName] = AstWalkerHelpers::stringLiteral($arg->value);
+            if ($arg->name !== null && !AstWalkerHelpers::isIncludeControl($arg->name)) {
+                $args[$arg->name] = AstWalkerHelpers::stringLiteral($arg->value);
             }
         }
-
-        $this->includes[$path][] = ['targetPath' => $targetPath, 'args' => $args, 'line' => $tag->span->start->line, 'col' => $tag->span->start->column];
-    }
-
-    private function processExtends(string $path, TagNode $tag, IncludeParser $includeParser): void
-    {
-        $fileArgNode = AstWalkerHelpers::fileArgNode($tag);
-        if ($fileArgNode === null) {
-            $this->uncertainUsage[$path] = true;
-            return;
-        }
-        $literal = AstWalkerHelpers::stringLiteral($fileArgNode->value);
-        if ($literal === null || $literal === '') {
-            $this->uncertainUsage[$path] = true;
-            return;
-        }
-
-        $parentPath = $includeParser->resolve($literal, dirname($path));
-        if ($parentPath !== null) {
-            $this->extends[$path] = $parentPath;
-        } else {
-            $this->uncertainUsage[$path] = true;
-        }
+        $this->includes[$path][] = ['targetPath' => $targetPath, 'args' => $args] + $position;
     }
 
     /** Whether a variable may be consumed here or by an inherited dependency.
@@ -210,38 +286,20 @@ final class TemplateGraph
         return isset($this->extends[$path]) && $this->mayUseVariable($this->extends[$path], $name, $visited);
     }
 
-    private function processBlock(string $path, TagNode $tagNode): void
+    private function processBlock(string $path, TagNode $tagNode, bool $nested): void
     {
-        $nameArg = null;
-        foreach ($tagNode->arguments as $arg) {
-            $argName = $arg->name !== null ? strtolower($arg->name) : null;
-            if ($argName === 'name' || ($tagNode->isShorthand && $argName === null)) {
-                $nameArg = $arg;
-                break;
-            }
-            // positional first arg for shorthand {block 'name'}
-            if ($argName === null) {
-                $nameArg = $arg;
-                break;
-            }
-        }
-
-        $blockName = $nameArg !== null ? AstWalkerHelpers::stringLiteral($nameArg->value) : null;
-        if ($blockName === null || $blockName === '') {
+        $name = AstWalkerHelpers::blockName($tagNode);
+        if ($name === null || $name === '') {
+            $this->incompleteInheritance[$path] = true;
             return;
         }
 
-        // If this template extends a parent, this block is an override.
-        // Otherwise it's a definition in the parent.
-        if (isset($this->extends[$path])) {
-            $this->blockOverrides[$path][] = $blockName;
-        } else {
-            $this->blockDefinitions[$path][] = [
-                'name' => $blockName,
-                'line' => $tagNode->span->start->line,
-                'col'  => $tagNode->span->start->column,
-            ];
-        }
+        $this->blockOverrideLocations[$path][] = [
+            'name' => $name,
+            'line' => $tagNode->span->start->line,
+            'col' => $tagNode->span->start->column,
+            'nested' => $nested,
+        ];
     }
 
     private function processFunction(string $path, TagNode $tag): void
@@ -328,37 +386,54 @@ final class TemplateGraph
      */
     public function getDependents(string $path): array
     {
-        // Build reverse adjacency map: target → list of sources that reference it.
-        /** @var array<string, list<string>> $reverse */
-        $reverse = [];
+        return array_column($this->relationships($path, true), 'path');
+    }
 
-        foreach ($this->includes as $source => $targets) {
-            foreach ($targets as $target) {
-                $reverse[$target['targetPath']][] = $source;
+    /** @return list<string> */
+    public function getDependencies(string $path): array
+    {
+        return array_column($this->relationships($path), 'path');
+    }
+
+    /**
+     * One shortest route per reachable template. The edge always points in
+     * source order, even when following references backwards to callers.
+     * @return list<array{path:string,depth:int,kind:string,source:string,targetPath:string,line:int,col:int}>
+     */
+    public function relationships(string $path, bool $reverse = false): array
+    {
+        $edges = [];
+        foreach ($this->includes as $source => $includes) {
+            foreach ($includes as $include) {
+                unset($include['args']);
+                $edges[$reverse ? $include['targetPath'] : $source][] = [
+                    'source' => $source, 'kind' => 'include',
+                ] + $include;
             }
         }
-
-        foreach ($this->extends as $child => $parent) {
-            $reverse[$parent][] = $child;
+        foreach ($this->extends as $source => $parent) {
+            $edges[$reverse ? $parent : $source][] = [
+                'source' => $source, 'targetPath' => $parent, 'kind' => 'extends',
+            ] + $this->extendsLocations[$source];
         }
 
-        // BFS from $path through the reverse graph.
-        $visited = [];
-        $queue   = [$path];
-
-        while ($queue !== []) {
-            $current = array_shift($queue);
-            foreach ($reverse[$current] ?? [] as $dependent) {
-                if (!isset($visited[$dependent])) {
-                    $visited[$dependent] = true;
-                    $queue[] = $dependent;
+        $seen = [$path => true];
+        $queue = [[$path, 0]];
+        $results = [];
+        for ($i = 0; isset($queue[$i]); $i++) {
+            [$current, $depth] = $queue[$i];
+            foreach ($edges[$current] ?? [] as $edge) {
+                $next = $reverse ? $edge['source'] : $edge['targetPath'];
+                if (isset($seen[$next])) {
+                    continue;
                 }
+                $seen[$next] = true;
+                $results[$next] = ['path' => $next, 'depth' => $depth + 1] + $edge;
+                $queue[] = [$next, $depth + 1];
             }
         }
-
-        $result = array_keys($visited);
-        sort($result);
-        return array_values($result);
+        ksort($results, SORT_STRING);
+        return array_values($results);
     }
 
     /**
@@ -379,6 +454,10 @@ final class TemplateGraph
         $data = [
             'includes'            => $includesData,
             'extends'             => $this->extends,
+            'extendsLocations'    => $this->extendsLocations,
+            'unresolved'          => $this->unresolved,
+            'parseProblems'       => $this->parseProblems,
+            'blockOverrideLocations' => $this->blockOverrideLocations,
             'blockDefinitions'    => $this->blockDefinitions,
             'blockOverrides'      => $this->blockOverrides,
             'functionDefinitions' => $this->functionDefinitions,

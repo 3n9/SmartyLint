@@ -12,6 +12,23 @@ use SmartyLint\LintEngine;
 
 final class CacheCorrectnessTest extends TestCase
 {
+    public function testCachedDiagnosticsRetainIdsAndRelatedLocationsAndRefreshAfterEdits(): void
+    {
+        $this->tpl('base', '{block name="content"}ok{/block}');
+        $this->tpl('card', '{* @param array $items *}');
+        $page = $this->tpl('page', '{extends file="base.tpl"}{block name="contnet"}{include file="card.tpl" items=1}{/block}');
+        $cache = $this->tmp . '/cache.json';
+        $engine = new LintEngine(cache: new LintCache($cache));
+        $issues = $engine->lintFile($page);
+        self::assertSame(['block.unknownOverride', 'include.typeMismatch'], array_column($issues, 'ruleId'));
+        $engine->saveCache();
+        $reloaded = new LintCache($cache);
+        self::assertEquals($issues, $reloaded->getIssues($page, (new LintConfig())->fingerprint()));
+        $this->tpl('base', '{block name="contnet"}ok{/block}');
+        $this->tpl('card', '{* @param int $items *}');
+        self::assertSame([], (new LintEngine(cache: $reloaded))->lintFile($page));
+    }
+
     public function testReusedEngineRefreshesIncludedTemplates(): void
     {
         $parent = $this->tpl('parent', '{include file="child.tpl"}');

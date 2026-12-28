@@ -7,6 +7,7 @@ namespace SmartyLint;
 use SmartyAst\Ast\Node;
 use SmartyAst\Parser\SmartyParser;
 use SmartyLint\Analysis\TypeInferenceEngine;
+use SmartyLint\Analysis\UnknownBlockOverrideAnalyzer;
 use SmartyLint\Walker\ComplexExpressionWalker;
 use SmartyLint\Walker\BlockStructureWalker;
 use SmartyLint\Walker\DeepNestingWalker;
@@ -38,6 +39,7 @@ final class Linter
     private IncludeCycleDetector $includeCycleDetector;
     private TypeInferenceEngine $typeInferenceEngine;
     private bool $modifierTypeMismatchEnabled;
+    private ?UnknownBlockOverrideAnalyzer $blockOverrides;
     /** @var list<NodeWalker> */
     private array $walkers;
 
@@ -63,6 +65,9 @@ final class Linter
         // ModifierTypeMismatchWalker is per-file (needs a fresh type map each time).
         // Track whether it's enabled so lintFile() can instantiate it when needed.
         $this->modifierTypeMismatchEnabled = !in_array('modifiertypemismatch', $disabled, true);
+
+        $this->blockOverrides = in_array('unknownblockoverride', $disabled, true)
+            ? null : new UnknownBlockOverrideAnalyzer($includeParser);
 
         $allWalkers = [
             'blockstructure'     => new BlockStructureWalker(),
@@ -136,6 +141,8 @@ final class Linter
             $this->duplicateBlockNameWalker->reset();
             $this->unusedAssignWalker->reset();
             $this->includeCycleDetector->detect($normalizedPath, $result, $collector);
+
+            $this->blockOverrides?->analyze($normalizedPath, $result, $collector);
 
             // Build per-file walker list: reusable walkers + per-file ModifierTypeMismatchWalker.
             $perFileWalkers = $this->walkers;
