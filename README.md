@@ -29,6 +29,7 @@ Parses each template into a typed AST and runs configurable walker-based rules. 
 - [Rules](#rules)
   - [MissingTemplate](#missingtemplate)
   - [UnknownBlockOverride](#unknownblockoverride)
+  - [PossibleBlockTypo](#possibleblocktypo)
   - [IncludeCycleDetector](#includecycledetector)
   - [DeprecatedTagWalker](#deprecatedtagwalker)
   - [RelativePathWalker](#relativepathwalker)
@@ -465,7 +466,7 @@ Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usuall
 | `maxModifierChain` | int     | Maximum modifier chain length before `ComplexExpressionWalker` warns (default `3`; positive integer) |
 | `maxConditionOperands` | int | Maximum number of logical operands before `ComplexExpressionWalker` warns (default `3`; positive integer) |
 | `disabledRules`   | string[] | Default-on walker names to disable (case-insensitive): `DeprecatedTag`, `RelativePath`, `BlockStructure`, `IncludeParameter`, `UnusedCapture`, `EmptyBlock`, `DeepNesting`, `DuplicateBlockName`, `UnusedAssign`, `SuperglobalAccess`, `ComplexExpression`, `ModifierTypeMismatch`, `UnknownBlockOverride` |
-| `strictRules`     | string[] | Opt-in rules to enable (off by default): `UnescapedVariable`, `MissingTemplate`                                                                                                                                          |
+| `strictRules`     | string[] | Opt-in rules to enable (off by default): `UnescapedVariable`, `MissingTemplate`, `PossibleBlockTypo`                                                                                                                                          |
 | `excludePatterns` | string[] | Glob patterns for files to skip                                                                                                                                                                       |
 
 CLI values for `--template-root` and `--max-depth` override the corresponding config settings. Repeatable `--exclude` and `--enable` values are added to `excludePatterns` and `strictRules`, respectively.
@@ -477,7 +478,8 @@ CLI values for `--template-root` and `--max-depth` override the corresponding co
 | Rule                         | Key (for config)       | On by default | Reads dependencies | Description                                                       |
 | ---------------------------- | ---------------------- | :-----------: | :---------------------: | ----------------------------------------------------------------- |
 | `MissingTemplate` | `missingtemplate` | ⚙️ opt-in | ✅ | Unresolved literal include and parent paths |
-| `UnknownBlockOverride` | `unknownblockoverride` | ✅ | ✅ | Overrides without a matching ancestor block |
+| `UnknownBlockOverride` | `unknownblockoverride` | ✅ | ✅ | Overrides without a reachable matching block |
+| `PossibleBlockTypo` | `possibleblocktypo` | ⚙️ opt-in | ✅ | Likely spelling mistakes when block coverage is incomplete |
 | `IncludeCycleDetector`       | _(always on)_          |   ✅ always   |       ✅       | Circular `{include}` / `{extends}` dependency chains              |
 | `BlockStructureWalker`       | `blockstructure`       |      ✅       |            —            | Structural errors in `{if}/{else}/{elseif}` blocks                |
 | `DeprecatedTagWalker`        | `deprecatedtag`        |      ✅       |            —            | Use of deprecated tags (`{php}`, `{insert}`)                      |
@@ -505,9 +507,23 @@ Plain filesystem paths and `file:` references are supported. Dynamic paths and c
 
 ### UnknownBlockOverride
 
-If a child overrides `contnet` while an ancestor declares `content`, `block.unknownOverride` warns at the child and links to the likely declaration. Tied suggestions are omitted. The check runs on individual files, follows ancestors and recognizes nested extension points introduced by intermediate layouts. Blocks declared in templates included anywhere along the chain also count, because Smarty lets a child override them.
+If a child overrides `contnet` while the layout declares `content`, `block.unknownOverride` warns at the child and links to the likely declaration. Tied suggestions are omitted. Only top-level overrides are checked because nested blocks can introduce new names.
 
-A nested block can introduce a new name. The check only warns on top-level overrides and skips cyclic inheritance chains and any chain with a parent or include that is dynamic, missing or not fully parsed. Disable with `"disabledRules": ["UnknownBlockOverride"]`.
+SmartyLint follows the bodies that can render for each page. For example, suppose `base.tpl` contains the following block.
+
+```smarty
+{block name="body"}{include file="sidebar.tpl"}{/block}
+```
+
+If a child replaces `body`, the default include disappears. A `sidebar` block declared only in that partial can no longer be overridden by the child. Using `append`, `prepend` or `{$smarty.block.parent}` can keep the default body active. An include inside a misspelled override cannot supply its own missing target.
+
+Plain includes share the active layout. When an active parent includes a template with its own `{extends}` chain, the included layout has a separate set of blocks. A wrapper with no blocks can instead delegate to the first included layout. Conditional branches are treated as possible execution paths.
+
+Unresolved references inside discarded bodies do not suppress this check. When a reachable template is dynamic, missing or malformed, SmartyLint avoids a definitive warning. Disable block override analysis with `"disabledRules": ["UnknownBlockOverride"]`.
+
+### PossibleBlockTypo
+
+Enable `--enable PossibleBlockTypo` to receive a `block.possibleTypo` warning when incomplete coverage prevents a definitive answer but a single known declaration is a close spelling match. For example, if the layout declares `content` and includes `$themeHeader`, the child override `contnet` gets a suggestion. An unrelated name stays silent. This option requires `UnknownBlockOverride` to be enabled.
 
 ### IncludeCycleDetector
 
@@ -789,11 +805,9 @@ dependencies suppress uncertain dead-parameter warnings.
 
 ### UnusedBlockAnalyzer
 
-Warns when a `{block}` defined in a parent template is never overridden by any child that `{extends}` it.
+Reports `block.neverOverridden` for block declarations with no matching override in the scanned project. This uses the same per-page block resolution as `UnknownBlockOverride`. Overrides in grandchildren and reachable included partials count. A match in one partial leaves unrelated declarations of the same name unchanged.
 
-Overrides in grandchildren and later descendants also count. An unoverridden
-block can still render default content; this warning alone does not establish
-that the block is dead code.
+Scan all relevant templates for reliable results. An unoverridden block can still render default content.
 
 ```smarty
 {* layouts/base.tpl *}
@@ -959,6 +973,18 @@ List the tests in your checkout with the following command.
 ```bash
 vendor/bin/phpunit --list-tests
 ```
+
+### Optional Smarty rendering tests
+
+The block resolution tests run without Smarty. Set `SMARTYLINT_SMARTY_AUTOLOAD` to a trusted Composer autoloader with Smarty 5 installed to also verify the rendered output of the fixed test templates. The following commands create an isolated installation.
+
+```bash
+runtime="$(mktemp -d)"
+composer --working-dir="$runtime" require 'smarty/smarty:^5' --no-interaction
+SMARTYLINT_SMARTY_AUTOLOAD="$runtime/vendor/autoload.php" vendor/bin/phpunit tests/BlockResolutionTest.php
+```
+
+The CLI never executes application templates. Smarty is only loaded by the optional rendering tests.
 
 ## Build PHAR
 
