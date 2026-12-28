@@ -517,7 +517,9 @@ SmartyLint follows the bodies that can render for each page. For example, suppos
 
 If a child replaces `body`, the default include disappears. A `sidebar` block declared only in that partial can no longer be overridden by the child. Using `append`, `prepend` or `{$smarty.block.parent}` can keep the default body active. An include inside a misspelled override cannot supply its own missing target.
 
-Plain includes share the active layout. When an active parent includes a template with its own `{extends}` chain, the included layout has a separate set of blocks. A wrapper with no blocks can instead delegate to the first included layout. Conditional branches are treated as possible execution paths.
+Plain includes share the active layout. When an active parent includes a template with its own `{extends}` chain, the included layout has a separate set of blocks. A wrapper with no blocks can instead delegate to the first included layout.
+
+SmartyLint checks both paths of a conditional override. If a child or intermediate layout includes an override inside `{if}`, the default body can still render when the condition is false. This also applies when the include goes through a wrapper.
 
 Unresolved references inside discarded bodies do not suppress this check. When a reachable template is dynamic, missing or malformed, SmartyLint avoids a definitive warning. Disable block override analysis with `"disabledRules": ["UnknownBlockOverride"]`.
 
@@ -807,7 +809,7 @@ dependencies suppress uncertain dead-parameter warnings.
 
 Reports `block.neverOverridden` for block declarations with no matching override in the scanned project. This uses the same per-page block resolution as `UnknownBlockOverride`. Overrides in grandchildren and reachable included partials count. A match in one partial leaves unrelated declarations of the same name unchanged.
 
-Scan all relevant templates for reliable results. An unoverridden block can still render default content.
+Scan all relevant templates for reliable results. If a parse error or unresolved reference prevents SmartyLint from resolving a page's inheritance, it skips unused-block warnings for that layout and its dependencies. Unrelated layouts are still checked. An unoverridden block can still render default content.
 
 ```smarty
 {* layouts/base.tpl *}

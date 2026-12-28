@@ -21,8 +21,8 @@ final class BlockResolution
     /** @var array<int,true> Body identity, including repeated includes and recursive references. */
     private array $visited = [];
 
-    /** @var array<string,true> Child-side registration is separate from rendering. */
-    private array $registered = [];
+    /** @var array<string,bool> True if every registration of this template was conditional. */
+    private array $conditionalOnly = [];
 
     private bool $renderingParent = false;
 
@@ -62,17 +62,20 @@ final class BlockResolution
         $this->visitBody($this->graph->blockScopes[$path]);
     }
 
-    private function registerOverrides(BlockScope $scope): void
+    private function registerOverrides(BlockScope $scope, bool $conditional = false): void
     {
-        if (isset($this->registered[$scope->path])) {
+        // A later unconditional include can change nested registrations.
+        // Revisit those edges without registering the same blocks twice.
+        $previous = $this->conditionalOnly[$scope->path] ?? null;
+        if ($previous === false || $previous === $conditional) {
             return;
         }
-        $this->registered[$scope->path] = true;
+        $this->conditionalOnly[$scope->path] = $conditional;
         foreach ($scope->entries as $entry) {
             if ($entry instanceof BlockScope) {
                 if ($entry->name === null) {
                     $this->complete = false;
-                } else {
+                } elseif ($previous === null) {
                     $this->overrides[$entry->name][] = $entry;
                 }
                 continue;
@@ -83,7 +86,7 @@ final class BlockResolution
             if ($path === null || !$this->graph->hasCompleteLayout($path) || $this->graph->hasParent($path)) {
                 $this->complete = false;
             } else {
-                $this->registerOverrides($this->graph->blockScopes[$path]);
+                $this->registerOverrides($this->graph->blockScopes[$path], $conditional || $entry['conditional']);
             }
         }
     }
@@ -144,7 +147,7 @@ final class BlockResolution
                 }
             }
             // The original body remains possible when a conditional override is skipped.
-            if (!$override->usesParent && !$override->conditional) {
+            if (!$override->usesParent && !$override->conditional && !$this->conditionalOnly[$override->path]) {
                 $bodies = [];
             }
             $bodies[] = $override;

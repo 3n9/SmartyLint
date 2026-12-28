@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmartyLint\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use SmartyLint\LintEngine;
 
@@ -92,6 +93,23 @@ final class BlockResolutionTest extends TestCase
         yield 'conditional replacement can be skipped' => [[
             'page' => '{extends file="base.tpl"}{if false}{block name="body"}ALT{/block}{/if}{block name="sidebar"}OUT{/block}',
         ] + $withDefault, 'OUT', []];
+        $withOverride = ['ovr' => '{block name="body"}ALT{/block}'] + $withDefault;
+        yield 'conditional child include can skip an override' => [[
+            'page' => '{extends file="base.tpl"}{if false}{include file="ovr.tpl"}{/if}{block name="sidebar"}OUT{/block}',
+        ] + $withOverride, 'OUT', []];
+        yield 'conditional child include can supply a target' => [[
+            'page' => '{extends file="base.tpl"}{if true}{include file="ovr.tpl"}{/if}{block name="sidebar"}OUT{/block}',
+            'base' => '{block name="body"}D{/block}',
+            'ovr' => '{block name="body"}{include file="part.tpl"}{/block}',
+        ] + $plain, 'OUT', []];
+        yield 'conditional middle include through a wrapper' => [[
+            'page' => '{extends file="middle.tpl"}{block name="sidebar"}OUT{/block}',
+            'middle' => '{extends file="base.tpl"}{if false}{include file="wrap.tpl"}{/if}',
+            'wrap' => '{include file="ovr.tpl"}',
+        ] + $withOverride, 'OUT', []];
+        yield 'unconditional second include always replaces the body' => [[
+            'page' => '{extends file="base.tpl"}{if false}{include file="ovr.tpl"}{/if}{include file="ovr.tpl"}{block name="sidebar"}OUT{/block}',
+        ] + $withOverride, 'ALT', ['sidebar']];
         yield 'conditional include may leave inheritance uninitialized' => [[
             'base' => '{if false}{include file="skip.tpl"}{/if}{include file="part.tpl"}',
             'skip' => '{block name="thing"}X{/block}',
@@ -146,6 +164,30 @@ final class BlockResolutionTest extends TestCase
                 $issue->ruleId === 'block.neverOverridden' && basename($issue->path) === 'part.tpl');
             self::assertCount(in_array('sidebar', $unknown, true) ? 1 : 0, $unused);
         }
+    }
+
+    #[TestWith(['base'])]
+    #[TestWith(['middle'])]
+    #[TestWith(['page'])]
+    public function testParseErrorSkipsUnusedBlocksOnlyInAffectedLayout(string $broken): void
+    {
+        $files = [
+            'base' => '{block name="body"}D{/block}{include file="part.tpl"}',
+            'part' => '{block name="sidebar"}D{/block}',
+            'middle' => '{extends file="base.tpl"}',
+            'page' => '{extends file="middle.tpl"}{block name="body"}A{/block}{block name="sidebar"}B{/block}',
+            'other' => '{block name="body"}D{/block}',
+        ];
+        $files[$broken] .= '{if $x}';
+        foreach ($files as $name => $source) {
+            file_put_contents("{$this->dir}/{$name}.tpl", $source);
+        }
+
+        $issues = (new LintEngine())->lintFiles(glob($this->dir . '/*.tpl'), true);
+        $errors = array_filter($issues, static fn ($issue) => $issue->ruleId === 'PARSE001');
+        self::assertContains(realpath("{$this->dir}/{$broken}.tpl"), array_column($errors, 'path'));
+        $unused = array_filter($issues, static fn ($issue) => $issue->ruleId === 'block.neverOverridden');
+        self::assertSame([realpath($this->dir . '/other.tpl')], array_column($unused, 'path'));
     }
 
     public function testUnusedBlocksDistinguishSameNameInUnrelatedTemplates(): void
