@@ -76,6 +76,7 @@ final class ModifierTypeMismatchWalker implements NodeWalker
                     $chain->span->start->column,
                     'WARNING',
                     "Modifier |{$modifierName} expects {$expected} but input is inferred as {$baseType}.",
+                    'modifier.typeMismatch',
                 );
                 return; // Avoid cascading type errors after an invalid modifier.
             }

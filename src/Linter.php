@@ -121,6 +121,7 @@ final class Linter
                     $diagnostic->span->start->column,
                     strtoupper($diagnostic->severity->value),
                     sprintf('[%s] %s', $diagnostic->code, $diagnostic->message),
+                    $diagnostic->code,
                 );
             }
 
@@ -150,7 +151,7 @@ final class Linter
             );
             $lintedFromAst = true;
         } catch (\Throwable $e) {
-            $collector->add($normalizedPath, 1, 1, 'ERROR', $e->getMessage());
+            $collector->add($normalizedPath, 1, 1, 'ERROR', $e->getMessage(), 'lint.failure');
         }
 
         $issues = $collector->all();

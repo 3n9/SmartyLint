@@ -60,6 +60,7 @@ final class SuperglobalAccessWalker implements NodeWalker
                     $col,
                     'WARNING',
                     "Direct access to \$smarty.{$key}.* in template. Move input handling to controller code.",
+                    'variable.superglobalAccess',
                 );
                 return;
             }

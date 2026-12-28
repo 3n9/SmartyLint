@@ -18,7 +18,7 @@ final class BlockStructureWalker implements NodeWalker
             $openCol = $node->openTag->span->start->column;
 
             if ($node->closeSpan === null) {
-                $issues->add($path, $openLine, $openCol, 'WARNING', "unclosed {$name} (opened col {$openCol})");
+                $issues->add($path, $openLine, $openCol, 'WARNING', "unclosed {$name} (opened col {$openCol})", 'block.unclosed');
             } else {
                 $closeLine = $node->closeSpan->start->line;
                 $closeCol = $node->closeSpan->start->column;
@@ -29,6 +29,7 @@ final class BlockStructureWalker implements NodeWalker
                         $closeCol,
                         'WARNING',
                         "{$name} opened at line {$openLine} col {$openCol} closed at line {$closeLine} col {$closeCol}",
+                        'block.misaligned',
                     );
                 }
             }
@@ -42,26 +43,26 @@ final class BlockStructureWalker implements NodeWalker
 
                     if ($branchName === 'else') {
                         if ($seenElse) {
-                            $issues->add($path, $line, $col, 'ERROR', 'Multiple else statements for the same if block');
+                            $issues->add($path, $line, $col, 'ERROR', 'Multiple else statements for the same if block', 'block.duplicateElse');
                         }
                         $seenElse = true;
 
                         if ($branch->condition !== null) {
-                            $issues->add($path, $line, $col, 'ERROR', 'Invalid {else} tag with condition - did you mean {elseif}?');
+                            $issues->add($path, $line, $col, 'ERROR', 'Invalid {else} tag with condition - did you mean {elseif}?', 'block.elseCondition');
                         }
 
                         if ($openLine !== $line && $openCol !== $col) {
-                            $issues->add($path, $line, $col, 'WARNING', "else at line {$line} col {$col} misaligned with if at line {$openLine} col {$openCol}");
+                            $issues->add($path, $line, $col, 'WARNING', "else at line {$line} col {$col} misaligned with if at line {$openLine} col {$openCol}", 'block.misaligned');
                         }
                     }
 
                     if ($branchName === 'elseif' || $branchName === 'else if') {
                         if ($seenElse) {
-                            $issues->add($path, $line, $col, 'ERROR', 'elseif cannot come after else');
+                            $issues->add($path, $line, $col, 'ERROR', 'elseif cannot come after else', 'block.elseifAfterElse');
                         }
 
                         if ($openLine !== $line && $openCol !== $col) {
-                            $issues->add($path, $line, $col, 'WARNING', "elseif at line {$line} col {$col} misaligned with if at line {$openLine} col {$openCol}");
+                            $issues->add($path, $line, $col, 'WARNING', "elseif at line {$line} col {$col} misaligned with if at line {$openLine} col {$openCol}", 'block.misaligned');
                         }
                     }
                 }

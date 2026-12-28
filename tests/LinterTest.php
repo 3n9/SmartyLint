@@ -8,6 +8,9 @@ use PHPUnit\Framework\TestCase;
 use SmartyAst\Ast\Node;
 use SmartyLint\IssueCollector;
 use SmartyLint\Linter;
+use SmartyLint\Issue;
+use SmartyLint\Output\CheckstyleFormatter;
+use SmartyLint\Output\SarifFormatter;
 
 /**
  * Integration tests for the Linter class with real template content.
@@ -50,6 +53,22 @@ final class LinterTest extends TestCase
         $this->assertNotEmpty($issues);
         // Parser error should appear with ERROR or WARNING severity
         $this->assertNotEmpty(array_filter($severities, static fn ($s) => in_array($s, ['ERROR', 'WARNING'])));
+    }
+
+    public function testParserCodesAndIndependentRuleIdsSurviveFormatting(): void
+    {
+        $path = $this->tpl('codes', '{assign var="a" value=2}{$smarty.get.y}{if $x}unfinished');
+        $issues = $this->linter->lintFile($path);
+        $ids = array_column($issues, 'ruleId');
+        self::assertContains('variable.unusedAssign', $ids);
+        self::assertContains('variable.superglobalAccess', $ids);
+        self::assertNotContains('SMARTYLINT001', $ids);
+        self::assertStringStartsWith('[' . $ids[0] . ']', $issues[0]->message);
+        $issues[] = new Issue($path, 1, 1, 'WARNING', '[OTHER001] Reworded', 'variable.unusedAssign');
+        $run = json_decode((new SarifFormatter())->format($issues), true, flags: JSON_THROW_ON_ERROR)['runs'][0];
+        self::assertSame(array_column($issues, 'ruleId'), array_column($run['results'], 'ruleId'));
+        self::assertCount(count(array_unique($ids)), $run['tool']['driver']['rules']);
+        self::assertStringContainsString('source="variable.unusedAssign"', (new CheckstyleFormatter())->format($issues));
     }
 
     public function testCleanTemplateProducesNoIssues(): void

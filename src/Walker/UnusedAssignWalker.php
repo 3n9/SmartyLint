@@ -78,6 +78,7 @@ final class UnusedAssignWalker implements NodeWalker
                 $pos['col'],
                 'WARNING',
                 "Variable '\${$varName}' is assigned but never used in this template.",
+                'variable.unusedAssign',
             );
         }
     }

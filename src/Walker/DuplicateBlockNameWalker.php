@@ -82,6 +82,7 @@ final class DuplicateBlockNameWalker implements NodeWalker
                     $occurrence['col'],
                     'WARNING',
                     "Duplicate block name '{$blockName}': already defined in this template.",
+                    'block.duplicateName',
                 );
             }
         }

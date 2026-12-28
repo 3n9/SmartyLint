@@ -20,7 +20,7 @@ final class DeprecatedTagWalker implements NodeWalker
         $name = AstWalkerHelpers::tagName($node);
         if ($name !== null && isset(self::DEPRECATED_TAGS[$name])) {
             [$line, $col] = AstWalkerHelpers::tagStart($node);
-            $issues->add($path, $line, $col, 'ERROR', self::DEPRECATED_TAGS[$name]);
+            $issues->add($path, $line, $col, 'ERROR', self::DEPRECATED_TAGS[$name], 'tag.deprecated');
         }
     }
 }

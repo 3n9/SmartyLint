@@ -68,6 +68,7 @@ final class ComplexExpressionWalker implements NodeWalker
                 $expr->span->start->column,
                 'WARNING',
                 "Modifier chain length {$count} exceeds maximum of {$this->maxModifierChain}; consider simplifying or moving logic to the controller.",
+                'expression.modifierChain',
             );
         }
     }
@@ -85,6 +86,7 @@ final class ComplexExpressionWalker implements NodeWalker
                 $expr->span->start->column,
                 'WARNING',
                 "Condition has {$count} operands, exceeding maximum of {$this->maxConditionOperands}; consider extracting into an {assign} or controller variable.",
+                'expression.conditionOperands',
             );
         }
     }

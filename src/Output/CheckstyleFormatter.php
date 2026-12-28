@@ -26,11 +26,12 @@ final class CheckstyleFormatter implements OutputFormatter
             $lines[] = '  <file name="' . htmlspecialchars($path, ENT_XML1 | ENT_COMPAT, 'UTF-8') . '">';
             foreach ($fileIssues as $issue) {
                 $lines[] = sprintf(
-                    '    <error line="%d" column="%d" severity="%s" message=%s source="smartylint"/>',
+                    '    <error line="%d" column="%d" severity="%s" message=%s source="%s"/>',
                     $issue->line,
                     $issue->col,
                     $this->checkstyleSeverity($issue->severity),
                     '"' . htmlspecialchars($issue->message, ENT_XML1 | ENT_COMPAT, 'UTF-8') . '"',
+                    htmlspecialchars($issue->ruleId, ENT_XML1 | ENT_COMPAT, 'UTF-8'),
                 );
             }
             $lines[] = '  </file>';

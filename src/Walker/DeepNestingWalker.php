@@ -46,6 +46,7 @@ final class DeepNestingWalker implements ExitAwareNodeWalker
                 $node->openTag->span->start->column,
                 'WARNING',
                 "Block {$name} nesting depth {$this->currentDepth} exceeds maximum of {$this->maxDepth}.",
+                'block.deepNesting',
             );
         }
     }

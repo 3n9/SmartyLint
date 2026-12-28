@@ -73,6 +73,7 @@ final class UnusedBlockAnalyzer
             $def['col'],
             'WARNING',
             "Block '{$def['name']}' is defined but never overridden by any extending template.",
+            'block.neverOverridden',
         );
     }
 }

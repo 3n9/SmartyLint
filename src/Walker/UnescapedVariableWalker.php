@@ -62,6 +62,7 @@ final class UnescapedVariableWalker implements NodeWalker
                 $node->span->start->column,
                 'WARNING',
                 "Variable '{$label}' is printed without an escaping modifier (e.g. |escape).",
+                'variable.unescaped',
             );
             return;
         }
@@ -80,6 +81,7 @@ final class UnescapedVariableWalker implements NodeWalker
             $node->span->start->column,
             'WARNING',
             "Variable '{$label}' is printed without an escaping modifier (e.g. |escape).",
+            'variable.unescaped',
         );
     }
 }

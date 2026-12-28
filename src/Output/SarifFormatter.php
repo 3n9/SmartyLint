@@ -25,28 +25,22 @@ final class SarifFormatter implements OutputFormatter
         $results = [];
 
         foreach ($issues as $issue) {
-            $ruleId = $this->extractRuleId($issue->message);
+            $ruleId = $issue->ruleId;
             $ruleIds[$ruleId] = true;
 
-            $results[] = [
+            $result = [
                 'ruleId' => $ruleId,
                 'level' => $this->sarifLevel($issue->severity),
                 'message' => ['text' => $issue->message],
-                'locations' => [
-                    [
-                        'physicalLocation' => [
-                            'artifactLocation' => [
-                                'uri' => $this->toUri($issue->path),
-                                'uriBaseId' => '%SRCROOT%',
-                            ],
-                            'region' => [
-                                'startLine' => $issue->line,
-                                'startColumn' => $issue->col,
-                            ],
-                        ],
-                    ],
-                ],
+                'locations' => [$this->location($issue->path, $issue->line, $issue->col)],
             ];
+            foreach ($issue->relatedLocations as $index => $location) {
+                $result['relatedLocations'][] = $this->location($location['path'], $location['line'], $location['col']) + [
+                    'id' => $index + 1,
+                    'message' => ['text' => $location['message']],
+                ];
+            }
+            $results[] = $result;
         }
 
         $rules = array_values(array_map(
@@ -75,14 +69,14 @@ final class SarifFormatter implements OutputFormatter
         return json_encode($sarif, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
     }
 
-    private function extractRuleId(string $message): string
+    private function location(string $path, int $line, int $col): array
     {
-        // Messages from the parser look like "[PARSE001] Unexpected ..."
-        if (preg_match('/^\[([A-Z][A-Z0-9]+)\]/', $message, $m)) {
-            return $m[1];
-        }
-
-        return 'SMARTYLINT001';
+        return [
+            'physicalLocation' => [
+                'artifactLocation' => ['uri' => $this->toUri($path), 'uriBaseId' => '%SRCROOT%'],
+                'region' => ['startLine' => $line, 'startColumn' => $col],
+            ],
+        ];
     }
 
     private function sarifLevel(string $severity): string

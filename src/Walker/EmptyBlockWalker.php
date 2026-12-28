@@ -45,6 +45,7 @@ final class EmptyBlockWalker implements NodeWalker
             $node->openTag->span->start->column,
             'WARNING',
             "Empty {$name} block has no content.",
+            'block.empty',
         );
     }
 

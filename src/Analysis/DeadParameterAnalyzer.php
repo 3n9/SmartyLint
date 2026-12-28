@@ -43,6 +43,7 @@ final class DeadParameterAnalyzer
                         $edge['col'],
                         'WARNING',
                         "Dead parameter '\${$argName}' passed to '{$shortTarget}' is never referenced in the included template.",
+                        'include.deadParameter',
                     );
                 }
             }

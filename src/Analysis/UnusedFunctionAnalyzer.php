@@ -34,6 +34,7 @@ final class UnusedFunctionAnalyzer
                         $def['col'],
                         'WARNING',
                         "Template function '{$def['name']}' is defined but never called.",
+                        'function.unused',
                     );
                 }
             }

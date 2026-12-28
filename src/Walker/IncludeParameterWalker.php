@@ -92,6 +92,7 @@ final class IncludeParameterWalker implements NodeWalker
                 $tag->span->start->column,
                 'WARNING',
                 "Include '{$includeFile}' is missing required parameters: " . implode(', ', $missing),
+                'include.missingParameter',
             );
         }
     }

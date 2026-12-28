@@ -21,6 +21,9 @@ final class TextFormatter implements OutputFormatter
                 $issue->severity,
                 $issue->message,
             );
+            foreach ($issue->relatedLocations as $location) {
+                $lines[] = sprintf('  %s:%d:%d: %s', $location['path'], $location['line'], $location['col'], $location['message']);
+            }
         }
 
         return $lines === [] ? '' : implode("\n", $lines) . "\n";

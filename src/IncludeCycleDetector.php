@@ -62,6 +62,7 @@ final class IncludeCycleDetector
                         $edge['col'],
                         'ERROR',
                         'Include cycle detected: ' . implode(' -> ', $cycle),
+                        'template.cycle',
                     );
                 }
 

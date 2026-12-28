@@ -20,7 +20,7 @@ final class RelativePathWalker implements NodeWalker
         if ($name !== null && in_array($name, self::FILE_TAGS, true)) {
             [$line, $col, $value] = $this->extractFileValueWithPosition($node);
             if ($value !== null && (str_contains($value, './') || str_contains($value, '../'))) {
-                $issues->add($path, $line, $col, 'ERROR', "{$name} uses relative path '{$value}'");
+                $issues->add($path, $line, $col, 'ERROR', "{$name} uses relative path '{$value}'", 'template.relativePath');
             }
         }
     }

@@ -52,7 +52,7 @@ final class UnusedCaptureWalker implements NodeWalker
                 ? "The value captured with name '{$capture['name']}' is never used."
                 : "The variable '{$capture['name']}' from capture '{$capture['type']}' is never used.";
 
-            $issues->add($path, $capture['line'], $capture['col'], 'WARNING', $message);
+            $issues->add($path, $capture['line'], $capture['col'], 'WARNING', $message, 'variable.unusedCapture');
         }
     }
 

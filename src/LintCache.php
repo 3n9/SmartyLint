@@ -6,7 +6,7 @@ namespace SmartyLint;
 
 final class LintCache
 {
-    private const CACHE_VERSION = '3'; // Per-entry analysis context and implementation fingerprint.
+    private const CACHE_VERSION = '4'; // Rule identifiers and related locations.
 
     private string $cachePath;
     /** Combined version tag including a config fingerprint (when set). */
@@ -169,13 +169,7 @@ final class LintCache
                     continue;
                 }
 
-                $validatedIssues[] = [
-                    'path' => (string) $issue['path'],
-                    'line' => (int) $issue['line'],
-                    'col' => (int) $issue['col'],
-                    'severity' => (string) $issue['severity'],
-                    'message' => (string) $issue['message'],
-                ];
+                $validatedIssues[] = Issue::fromArray($issue)->toArray();
             }
 
             $this->entries[$path] = [
