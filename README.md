@@ -2,7 +2,7 @@
 
 A CLI linter for [Smarty](https://www.smarty.net/) templates, powered by [SmartyAST](https://github.com/3n9/SmartyAST).
 
-Parses each template into a typed AST and runs configurable walker-based rules. Supports project-wide analysis for unused code.
+Parses each template into a typed AST and runs configurable walker-based rules. Checks include arguments and block overrides across files, traces dependencies and detects unused code.
 
 ![SmartyLint terminal output](.github/screenshots/terminal-output.png)
 
@@ -19,6 +19,7 @@ Parses each template into a typed AST and runs configurable walker-based rules. 
   - [Options](#options)
   - [Exit codes](#exit-codes)
   - [Examples](#examples)
+- [Dependency queries](#dependency-queries)
 - [Editor Integration](#editor-integration)
   - [Neovim — nvim-lint (LazyVim)](#neovim--nvim-lint-lazyvim)
   - [Neovim — none-ls (LazyVim)](#neovim--none-ls-lazyvim)
@@ -26,6 +27,8 @@ Parses each template into a typed AST and runs configurable walker-based rules. 
 - [Output Formats](#output-formats)
 - [Configuration File](#configuration-file)
 - [Rules](#rules)
+  - [MissingTemplate](#missingtemplate)
+  - [UnknownBlockOverride](#unknownblockoverride)
   - [IncludeCycleDetector](#includecycledetector)
   - [DeprecatedTagWalker](#deprecatedtagwalker)
   - [RelativePathWalker](#relativepathwalker)
@@ -110,6 +113,9 @@ php bin/smarty-lint [options] <file|dir> [...]
 | `--recursive`, `-r`      | Recursively scan directory for `.tpl` files (unreadable subdirectories are skipped)   |
 | `--format <fmt>`         | Output format: `text` (default), `json`, `sarif`, `checkstyle`                        |
 | `--json`                 | Alias for `--format json`                                                             |
+| `--dependencies <file>`  | List templates the file includes or extends directly or transitively |
+| `--dependents <file>`    | List templates that include or extend the file directly or transitively |
+| `--graph=json`           | Export the scanned graph, unresolved references and parse problems |
 | `--find-unused`          | Run project-wide unused-code analysis after per-file linting                          |
 | `--errors-only`          | Suppress warnings; only report `ERROR` severity issues                                |
 | `--exclude <pattern>`    | Exclude files matching a glob pattern (repeatable)                                    |
@@ -188,6 +194,27 @@ Detect unused code across the project:
 ```bash
 php bin/smarty-lint --find-unused --recursive templates/
 ```
+
+---
+
+## Dependency queries
+
+To see which pages depend on a partial, scan the project and pass the partial's path to `--dependents`. Use `--dependencies` for the opposite direction. Try these commands from the repository root.
+
+```bash
+cd tests/Fixtures/project
+php ../../../bin/smarty-lint -r . --template-root . --dependents partials/table.tpl
+php ../../../bin/smarty-lint -r . --template-root . --dependencies pages/dashboard.tpl --json
+php ../../../bin/smarty-lint -r . --template-root . --graph=json
+```
+
+The first command identifies `pages/dashboard.tpl` and the include at line 13. Query paths are relative to the working directory or absolute. The target must belong to the scanned set. The scan respects `--exclude` and `--max-depth`. Use `--template-root` separately to resolve template references.
+
+Each query returns one row per reachable template, sorted by path. In JSON, `depth` is the shortest distance from the query target. The fields `source`, `line`, `col`, `kind` and `targetPath` identify the edge that reached the template. Cycles never return the query target itself.
+
+Use `--graph=json` for all edges and their locations. Inspect `unresolved` for dynamic paths, unsupported resources, missing files, unconfigured roots and targets outside the scan. Check `parseProblems` for files the parser could not fully analyze. Directional queries warn on stderr when the graph is incomplete.
+
+Graph commands run separately from linting. A successful query exits with 0 even if there are no matches or coverage is partial. Invalid queries exit with 1. Choose one graph command per invocation and omit `--find-unused` and `--errors-only`.
 
 ---
 
@@ -382,10 +409,14 @@ templates/partials/item.tpl:3:1: [WARNING] Missing required parameter 'title' wh
     "line": 12,
     "col": 5,
     "severity": "ERROR",
-    "message": "{php} tag is deprecated"
+    "message": "{php} tag is deprecated",
+    "ruleId": "tag.deprecated",
+    "relatedLocations": []
   }
 ]
 ```
+
+Use `ruleId` for automation. Parser diagnostics retain their original codes. JSON and SARIF include related declaration locations when available. Text output shows these below the primary finding. Checkstyle uses the ID as the `source` attribute. Configuration continues to use the rule names below.
 
 **SARIF 2.1.0 (`--format sarif`)** — for GitHub Actions, VS Code SARIF Viewer:
 
@@ -403,7 +434,7 @@ templates/partials/item.tpl:3:1: [WARNING] Missing required parameter 'title' wh
 <?xml version="1.0" encoding="UTF-8"?>
 <checkstyle version="8.0">
   <file name="templates/page.tpl">
-    <error line="12" column="5" severity="error" message="{php} tag is deprecated" source="smartylint"/>
+    <error line="12" column="5" severity="error" message="{php} tag is deprecated" source="tag.deprecated"/>
   </file>
 </checkstyle>
 ```
@@ -433,8 +464,8 @@ Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usuall
 | `maxScanDepth`    | int      | Maximum depth for recursive directory scans (`0` = root directory only, omitted = unlimited)                                                                                                          |
 | `maxModifierChain` | int     | Maximum modifier chain length before `ComplexExpressionWalker` warns (default `3`; positive integer) |
 | `maxConditionOperands` | int | Maximum number of logical operands before `ComplexExpressionWalker` warns (default `3`; positive integer) |
-| `disabledRules`   | string[] | Default-on walker names to disable (case-insensitive): `DeprecatedTag`, `RelativePath`, `BlockStructure`, `IncludeParameter`, `UnusedCapture`, `EmptyBlock`, `DeepNesting`, `DuplicateBlockName`, `UnusedAssign`, `SuperglobalAccess`, `ComplexExpression`, `ModifierTypeMismatch` |
-| `strictRules`     | string[] | Opt-in rules to enable (off by default): `UnescapedVariable`                                                                                                                                          |
+| `disabledRules`   | string[] | Default-on walker names to disable (case-insensitive): `DeprecatedTag`, `RelativePath`, `BlockStructure`, `IncludeParameter`, `UnusedCapture`, `EmptyBlock`, `DeepNesting`, `DuplicateBlockName`, `UnusedAssign`, `SuperglobalAccess`, `ComplexExpression`, `ModifierTypeMismatch`, `UnknownBlockOverride` |
+| `strictRules`     | string[] | Opt-in rules to enable (off by default): `UnescapedVariable`, `MissingTemplate`                                                                                                                                          |
 | `excludePatterns` | string[] | Glob patterns for files to skip                                                                                                                                                                       |
 
 CLI values for `--template-root` and `--max-depth` override the corresponding config settings. Repeatable `--exclude` and `--enable` values are added to `excludePatterns` and `strictRules`, respectively.
@@ -445,11 +476,13 @@ CLI values for `--template-root` and `--max-depth` override the corresponding co
 
 | Rule                         | Key (for config)       | On by default | Reads dependencies | Description                                                       |
 | ---------------------------- | ---------------------- | :-----------: | :---------------------: | ----------------------------------------------------------------- |
+| `MissingTemplate` | `missingtemplate` | ⚙️ opt-in | ✅ | Unresolved literal include and parent paths |
+| `UnknownBlockOverride` | `unknownblockoverride` | ✅ | ✅ | Overrides without a matching ancestor block |
 | `IncludeCycleDetector`       | _(always on)_          |   ✅ always   |       ✅       | Circular `{include}` / `{extends}` dependency chains              |
 | `BlockStructureWalker`       | `blockstructure`       |      ✅       |            —            | Structural errors in `{if}/{else}/{elseif}` blocks                |
 | `DeprecatedTagWalker`        | `deprecatedtag`        |      ✅       |            —            | Use of deprecated tags (`{php}`, `{insert}`)                      |
 | `RelativePathWalker`         | `relativepath`         |      ✅       |            —            | Relative paths in `{include}` / `{extends}`                       |
-| `IncludeParameterWalker`     | `includeparameter`     |      ✅       |       ✅       | Missing required `@param`-annotated parameters in `{include}`     |
+| `IncludeParameterWalker`     | `includeparameter`     |      ✅       |       ✅       | Missing or mistyped `@param` arguments in `{include}`     |
 | `UnusedCaptureWalker`        | `unusedcapture`        |      ✅       |            —            | `{capture}` blocks whose variable is never read                   |
 | `EmptyBlockWalker`           | `emptyblock`           |      ✅       |            —            | `{if}`, `{foreach}` etc. blocks with only whitespace content      |
 | `DeepNestingWalker`          | `deepnesting`          |      ✅       |            —            | Block nesting exceeding `maxNestingDepth` (default 5)             |
@@ -460,9 +493,21 @@ CLI values for `--template-root` and `--max-depth` override the corresponding co
 | `ModifierTypeMismatchWalker` | `modifiertypemismatch` |      ✅       |            —            | Modifier used on an expression of an incompatible inferred type   |
 | `UnescapedVariableWalker`    | `unescapedvariable`    |   ⚙️ opt-in   |            —            | Variables printed without an HTML-escaping modifier               |
 
-Default-on walkers can be disabled via `disabledRules` in `.smartylintrc.json` or `LintConfig`; `IncludeCycleDetector` is always active. Opt-in rules must be explicitly enabled via `--enable <key>` or `strictRules` in the config file. Rules marked **Reads dependencies** resolve files from disk: absolute paths are used directly; other paths are tried under the template root, if configured, then relative to the calling template's directory. A template root is optional. Dynamic or unresolved paths are skipped by these checks.
+Default-on walkers can be disabled via `disabledRules` in `.smartylintrc.json` or `LintConfig`; `IncludeCycleDetector` is always active. Opt-in rules must be explicitly enabled via `--enable <key>` or `strictRules` in the config file. Rules marked **Reads dependencies** resolve files from disk: absolute paths are used directly; other paths are tried under the template root, if configured, then relative to the calling template's directory. A template root is optional. Dynamic paths are skipped. Enable `MissingTemplate` to report unresolved literal file paths.
 
 ---
+
+### MissingTemplate
+
+Enable with `--enable MissingTemplate` or `"strictRules": ["MissingTemplate"]`. For each unresolved literal `{include}` or `{extends}`, `template.missing` lists the paths tried in order. With no root configured, the warning explains that relative paths were checked only beside the caller.
+
+Plain filesystem paths and `file:` references are supported. Dynamic paths and custom resources such as `db:card` appear in the graph coverage report without triggering this warning.
+
+### UnknownBlockOverride
+
+If a child overrides `contnet` while an ancestor declares `content`, `block.unknownOverride` warns at the child and links to the likely declaration. Tied suggestions are omitted. The check runs on individual files, follows ancestors and recognizes nested extension points introduced by intermediate layouts.
+
+A nested block can introduce a new name. The check only warns on top-level overrides and skips incomplete or cyclic inheritance chains. Disable with `"disabledRules": ["UnknownBlockOverride"]`.
 
 ### IncludeCycleDetector
 
@@ -525,7 +570,7 @@ Supports both `assign=` and `name=` attribute forms. Detects usage of `$sidebar`
 
 ### IncludeParameterWalker
 
-Reports missing required parameters when calling `{include}`. Required parameters are declared in the included template using `@param` annotations in a comment block.
+Reports missing required arguments (`include.missingParameter`) and incompatible types (`include.typeMismatch`). The caller and the included template share the same `@param` syntax.
 
 **Declaring required parameters in a template:**
 
@@ -547,8 +592,9 @@ Reports missing required parameters when calling `{include}`. Required parameter
 
 **Notes:**
 
-- All `@param` annotations must be in a **single comment block** at the top of the template.
-- Only the first comment node in the template is scanned.
+- Use one multiline comment or consecutive comments at the top of the template. Whitespace is allowed between comments. The first tag or non-whitespace content ends the declarations.
+- Literal values and variables are checked against `string`, `int`, `float`, `bool` and `array` at the include site. Unknown types do not cause mismatch warnings.
+- Smarty control attributes such as `assign` and `cache_id` are excluded. Both checks can be disabled with `"disabledRules": ["IncludeParameter"]`.
 - Parameters with defaults or optional ones should not use `@param` (or be excluded from the comment).
 
 ---
@@ -875,7 +921,7 @@ final class NoHardcodedUrlWalker implements NodeWalker
             if (is_string($val) && str_starts_with($val, 'http://')) {
                 $issues->add($path, $node->resolveTag()->span->start->line,
                     $node->resolveTag()->span->start->column,
-                    'WARNING', "Hard-coded HTTP URL: {$val}");
+                    'WARNING', "Hard-coded HTTP URL: {$val}", 'url.hardcodedHttp');
             }
         }
     }
@@ -908,7 +954,7 @@ This traversal collects only custom-rule issues; parser diagnostics are availabl
 composer test
 ```
 
-The current suite contains 401 tests across 13 test classes. To list the tests in your checkout:
+List the tests in your checkout with the following command.
 
 ```bash
 vendor/bin/phpunit --list-tests
