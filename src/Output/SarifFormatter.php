@@ -66,7 +66,7 @@ final class SarifFormatter implements OutputFormatter
             ],
         ];
 
-        return json_encode($sarif, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        return json_encode($sarif, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . PHP_EOL;
     }
 
     private function location(string $path, int $line, int $col): array

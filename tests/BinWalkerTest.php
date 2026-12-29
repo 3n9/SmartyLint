@@ -155,6 +155,67 @@ final class BinWalkerTest extends LintTestCase
         self::assertSame([], $this->runBinJson(['--enable=MissingTemplate', '--template-root', $this->tmpDir, $path]));
     }
 
+    public function testUnreadableDirectoryFailsOnlyWhenInScanScope(): void
+    {
+        $this->tpl('templates/page.tpl', 'ok');
+        $cache = dirname($this->tpl('templates/cache/broken.tpl', '{if}'));
+        $config = $this->tpl('lint.json', json_encode(['excludePatterns' => ['*/cache/*']]));
+        $scan = ['--json', '-r', $this->tmpDir . '/templates/'];
+        try {
+            chmod($cache, 0000);
+            if (is_readable($cache)) {
+                self::markTestSkipped('This account can read directories regardless of permission bits.');
+            }
+            foreach ([[], ['--exclude', $cache], ['--exclude', $cache . '/one.tpl']] as $options) {
+                [$exit, $out, $err] = $this->runBin([...$scan, ...$options]);
+                self::assertSame(2, $exit);
+                self::assertSame('', $out);
+                self::assertStringContainsString("{$cache}: directory not readable", $err);
+                self::assertStringContainsString("try --exclude '{$cache}/*'", $err);
+            }
+            foreach ([['--exclude', $cache . '/*'], ['--config', $config], ['--max-depth=0']] as $options) {
+                [$exit, $out, $err] = $this->runBin([...$scan, ...$options]);
+                self::assertSame(0, $exit, $err);
+                self::assertSame('', $err);
+                self::assertSame([], json_decode($out, true, flags: JSON_THROW_ON_ERROR));
+            }
+        } finally {
+            chmod($cache, 0700);
+        }
+    }
+
+    public function testStructuredReportsKeepFindingsWithInvalidUtf8(): void
+    {
+        $file = $this->tpl('latin1.tpl', "{block name=\"caf\xE9\"}A{/block}{block name=\"caf\xE9\"}B{/block}");
+        foreach (['json', 'sarif'] as $format) {
+            [$exit, $out, $err] = $this->runBin(['--format', $format, $file]);
+            self::assertSame(1, $exit, $err);
+            self::assertSame('', $err);
+            $report = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+            $issues = $format === 'json' ? $report : $report['runs'][0]['results'];
+            self::assertSame(['block.duplicateName'], array_column($issues, 'ruleId'));
+            $message = $issues[0]['message'];
+            self::assertStringContainsString("caf\u{FFFD}", $format === 'json' ? $message : $message['text']);
+        }
+    }
+
+    public function testConfigRootResolvesFromConfigDirectoryAndCliRootFromWorkingDirectory(): void
+    {
+        $config = $this->tpl('proj/lint.json', '{"templateRoot":"templates","strictRules":["MissingTemplate"]}');
+        $part = $this->tpl('proj/templates/part.tpl', 'ok');
+        $page = $this->tpl('proj/templates/pages/page.tpl', '{include file="part.tpl"}');
+        [$exit, $out, $err] = $this->runBin(['--config', $config, '--show-config']);
+        self::assertSame(0, $exit, $err);
+        $report = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(dirname(realpath($part)), $report['effective']['templateRoot']);
+        [$exit, $out, $err] = $this->runBin(['--config', $config, $page]);
+        self::assertSame(0, $exit, $err . $out);
+        [$exit, $out, $err] = $this->runBin([
+            '--config', $config, '--template-root', 'project', 'project/pages/dashboard.tpl',
+        ]);
+        self::assertSame(0, $exit, $err . $out);
+    }
+
     public function testGraphQueryDirectionsAndCoverage(): void
     {
         $base = $this->tpl('base.tpl', 'base');
@@ -200,7 +261,7 @@ final class BinWalkerTest extends LintTestCase
             ['--dependents'],
         ] as $options) {
             [$exit, $out, $err] = $this->runBin([$file, ...$options]);
-            self::assertSame(1, $exit);
+            self::assertSame(2, $exit);
             self::assertSame('', $out);
             self::assertNotEmpty($err);
         }

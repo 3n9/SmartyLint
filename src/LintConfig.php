@@ -32,8 +32,13 @@ final class LintConfig
     ) {
     }
 
-    public static function fromFile(string $path): self
+    /** Strict loading requires a readable file and validates its JSON settings. */
+    public static function fromFile(string $path, bool $strict = false): self
     {
+        if ($strict) {
+            return ConfigSchema::read($path);
+        }
+
         if (!is_file($path)) {
             return new self();
         }

@@ -13,6 +13,6 @@ final class JsonFormatter implements OutputFormatter
     {
         $output = array_map(static fn (Issue $i): array => $i->toArray(), $issues);
 
-        return json_encode($output, JSON_PRETTY_PRINT) . PHP_EOL;
+        return json_encode($output, JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . PHP_EOL;
     }
 }

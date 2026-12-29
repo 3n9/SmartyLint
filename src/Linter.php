@@ -59,15 +59,14 @@ final class Linter
         $this->includeCycleDetector = new IncludeCycleDetector($includeParser);
         $this->typeInferenceEngine = new TypeInferenceEngine();
 
-        $disabled = array_map('strtolower', $config->disabledRules);
-        $strict   = array_map('strtolower', $config->strictRules);
+        $enabled = RuleCatalog::enabled($config);
 
         // ModifierTypeMismatchWalker is per-file (needs a fresh type map each time).
         // Track whether it's enabled so lintFile() can instantiate it when needed.
-        $this->modifierTypeMismatchEnabled = !in_array('modifiertypemismatch', $disabled, true);
+        $this->modifierTypeMismatchEnabled = isset($enabled['modifiertypemismatch']);
 
-        $this->blockOverrides = in_array('unknownblockoverride', $disabled, true)
-            ? null : new UnknownBlockOverrideAnalyzer($includeParser, in_array('possibleblocktypo', $strict, true));
+        $this->blockOverrides = isset($enabled['unknownblockoverride'])
+            ? new UnknownBlockOverrideAnalyzer($includeParser, isset($enabled['possibleblocktypo'])) : null;
 
         $allWalkers = [
             'blockstructure'     => new BlockStructureWalker(),
@@ -81,25 +80,11 @@ final class Linter
             'unusedassign'       => $this->unusedAssignWalker,
             'superglobalaccess'  => new SuperglobalAccessWalker(),
             'complexexpression'  => new ComplexExpressionWalker($config->maxModifierChain, $config->maxConditionOperands),
-        ];
-
-        // Strict (opt-in) walkers — only added when explicitly enabled.
-        $strictWalkers = [
             'missingtemplate'    => new MissingTemplateWalker($includeParser),
             'unescapedvariable'  => new UnescapedVariableWalker(),
         ];
 
-        $this->walkers = [];
-        foreach ($allWalkers as $key => $walker) {
-            if (!in_array($key, $disabled, true)) {
-                $this->walkers[] = $walker;
-            }
-        }
-        foreach ($strictWalkers as $key => $walker) {
-            if (in_array($key, $strict, true)) {
-                $this->walkers[] = $walker;
-            }
-        }
+        $this->walkers = array_values(array_intersect_key($allWalkers, $enabled));
     }
 
     /** @return list<Issue> */

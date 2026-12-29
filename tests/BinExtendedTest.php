@@ -378,7 +378,7 @@ final class BinExtendedTest extends LintTestCase
         $this->assertNotEmpty($issues, 'deprecated.tpl should contribute issues');
     }
 
-    public function testDirectoryWithNoTplFilesExitsOne(): void
+    public function testDirectoryWithNoTplFilesExitsTwo(): void
     {
         $tmpDir = sys_get_temp_dir() . '/smartylint_empty_' . uniqid();
         mkdir($tmpDir);
@@ -389,16 +389,16 @@ final class BinExtendedTest extends LintTestCase
         unlink($tmpDir . '/readme.txt');
         $this->removeTmpDir($tmpDir);
 
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('No files to lint', $stderr);
     }
 
-    public function testUnknownFlagTreatedAsFilePath(): void
+    public function testUnknownFlagIsAnInvocationError(): void
     {
-        // --unknown-flag is not recognised, becomes a path → not found → error in stderr
-        // Exit code depends only on lint issues, but stderr must mention "not found"
-        [$exit, , $stderr] = $this->runBin(['--unknown-flag']);
-        $this->assertStringContainsString('not found', $stderr);
+        [$exit, $stdout, $stderr] = $this->runBin(['--unknown-flag']);
+        self::assertSame(2, $exit);
+        self::assertSame('', $stdout);
+        self::assertStringContainsString('Unknown option', $stderr);
     }
 
     public function testRecursiveFlagWithoutTrailingDirectoryConsumeNextArg(): void
@@ -955,7 +955,7 @@ final class BinExtendedTest extends LintTestCase
         );
     }
 
-    public function testNoFilesAfterFilteringExitsOne(): void
+    public function testNoFilesAfterFilteringExitsTwo(): void
     {
         // Pass a directory that only has non-.tpl files
         $tmpDir = sys_get_temp_dir() . '/smartylint_notpl_' . uniqid();
@@ -969,7 +969,7 @@ final class BinExtendedTest extends LintTestCase
         unlink($tmpDir . '/config.yml');
         $this->removeTmpDir($tmpDir);
 
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('No files to lint', $stderr);
     }
 

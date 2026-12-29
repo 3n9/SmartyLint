@@ -26,24 +26,24 @@ final class BinTest extends LintTestCase
         $this->assertSame(1, $exit);
     }
 
-    public function testExitsOneWhenFileNotFound(): void
+    public function testExitsTwoWhenFileNotFound(): void
     {
         [$exit, , $stderr] = $this->runBin(['/nonexistent/template.tpl']);
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('not found', $stderr);
     }
 
-    public function testExitsOneWithNoArguments(): void
+    public function testExitsTwoWithNoArguments(): void
     {
         [$exit, , $stderr] = $this->runBin([]);
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('Usage:', $stderr);
     }
 
-    public function testExitsOneForDirectoryWithoutRecursiveFlag(): void
+    public function testExitsTwoForDirectoryWithoutRecursiveFlag(): void
     {
         [$exit, , $stderr] = $this->runBin([$this->fixture('errors')]);
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('use --recursive', $stderr);
     }
 
@@ -166,7 +166,7 @@ final class BinTest extends LintTestCase
     public function testRecursiveMaxDepthRejectsInvalidValues(): void
     {
         [$exit, , $stderr] = $this->runBin(['--recursive', '--max-depth', '-1', $this->fixture('errors')]);
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('Invalid --max-depth value', $stderr);
     }
 
@@ -442,10 +442,10 @@ final class BinTest extends LintTestCase
         $this->assertSame([], $decoded['runs'][0]['results'] ?? ['not empty']);
     }
 
-    public function testUnknownFormatPrintsErrorAndExitsOne(): void
+    public function testUnknownFormatPrintsErrorAndExitsTwo(): void
     {
         [$exit, , $stderr] = $this->runBin(['--format', 'yaml', $this->fixture('errors/deprecated.tpl')]);
-        $this->assertSame(1, $exit);
+        $this->assertSame(2, $exit);
         $this->assertStringContainsString('Unknown format', $stderr);
     }
 

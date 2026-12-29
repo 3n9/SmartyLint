@@ -111,7 +111,7 @@ php bin/smarty-lint [options] <file|dir> [...]
 
 | Flag                     | Description                                                                           |
 | ------------------------ | ------------------------------------------------------------------------------------- |
-| `--recursive`, `-r`      | Recursively scan directory for `.tpl` files (unreadable subdirectories are skipped)   |
+| `--recursive`, `-r`      | Recursively scan a directory for `.tpl` files |
 | `--format <fmt>`         | Output format: `text` (default), `json`, `sarif`, `checkstyle`                        |
 | `--json`                 | Alias for `--format json`                                                             |
 | `--dependencies <file>`  | List templates the file includes or extends directly or transitively |
@@ -119,10 +119,17 @@ php bin/smarty-lint [options] <file|dir> [...]
 | `--graph=json`           | Export the scanned graph, unresolved references and parse problems |
 | `--find-unused`          | Run project-wide unused-code analysis after per-file linting                          |
 | `--errors-only`          | Suppress warnings; only report `ERROR` severity issues                                |
-| `--exclude <pattern>`    | Exclude files matching a glob pattern (repeatable)                                    |
+| `--exclude <pattern>`    | Exclude files or subtrees by glob (repeatable)                                        |
 | `--template-root <path>` | Base directory for resolving `{include}` / `{extends}` paths                          |
 | `--max-depth <n>`        | Maximum recursion depth for `--recursive` directory scans (`0` = root directory only) |
 | `--enable <rule>`        | Enable an opt-in rule (repeatable), e.g. `--enable UnescapedVariable`                 |
+| `--config <file>`        | Load a specific configuration file |
+| `--validate-config`      | Check configuration without scanning templates |
+| `--show-config`          | Print the selected file, CLI overrides and effective settings as JSON |
+| `--config-schema`        | Print the JSON Schema for `.smartylintrc.json` |
+| `--list-rules`           | List diagnostic IDs, rule names and activation modes |
+| `--explain <id>`         | Explain a diagnostic ID or configuration rule name |
+| `--help`, `-h`           | Print usage and exit |
 | `--version`, `-V`        | Print version and exit                                                                |
 
 ### Exit codes
@@ -130,7 +137,12 @@ php bin/smarty-lint [options] <file|dir> [...]
 | Code | Meaning                                                |
 | ---- | ------------------------------------------------------ |
 | `0`  | No issues found (or all suppressed by `--errors-only`) |
-| `1`  | Issues found, or a fatal error occurred                |
+| `1`  | The scan completed with findings, including template syntax errors |
+| `2`  | Invalid arguments, configuration or inputs, an empty scan, or a linter failure |
+
+**CI change in 1.5** — Reserve `1` for completed scans with findings. Treat `2` as a failed run. Earlier versions could ignore configuration typos, missing inputs and unreadable subfolders. Unknown keys or rules, a missing `templateRoot` directory and unreadable folders in scope now fail the run. SmartyLint reports these errors on stderr and leaves stdout empty. See the [upgrade notes](CHANGELOG.md).
+
+Use `--` before input paths that begin with a dash.
 
 ### Examples
 
@@ -182,6 +194,8 @@ Exclude paths matching a glob pattern:
 php bin/smarty-lint --recursive --exclude '*/vendor/*' --exclude '*/generated/*' templates/
 ```
 
+Globs match the scanned path or the file name. For example, `-r templates/ --exclude 'templates/cache/*'` skips the entire cache directory before opening it. A narrower pattern such as `templates/cache/one.tpl` still requires access to the directory.
+
 #### Project-wide analysis
 
 Resolve `{include}` paths from a template root:
@@ -215,7 +229,7 @@ Each query returns one row per reachable template, sorted by path. In JSON, `dep
 
 Use `--graph=json` for all edges and their locations. Inspect `unresolved` for dynamic paths, unsupported resources, missing files, unconfigured roots and targets outside the scan. Check `parseProblems` for files the parser could not fully analyze. Directional queries warn on stderr when the graph is incomplete.
 
-Graph commands run separately from linting. A successful query exits with 0 even if there are no matches or coverage is partial. Invalid queries exit with 1. Choose one graph command per invocation and omit `--find-unused` and `--errors-only`.
+Graph commands run separately from linting. A successful query exits with 0 even if there are no matches or coverage is partial. Invalid queries exit with 2. Choose one graph command per invocation and omit `--find-unused` and `--errors-only`.
 
 ---
 
@@ -243,6 +257,9 @@ return {
         stream = "stdout",
         ignore_exitcode = true,
         parser = function(output)
+          if not output or output:match("^%s*$") then
+            return {}
+          end
           local issues = vim.json.decode(output) or {}
           local diagnostics = {}
           for _, issue in ipairs(issues) do
@@ -444,7 +461,24 @@ Use `ruleId` for automation. Parser diagnostics retain their original codes. JSO
 
 ## Configuration File
 
-Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usually the project root). If `--template-root` points to an existing directory, SmartyLint reads `.smartylintrc.json` from that directory instead; it does not fall back to the working directory if the file is missing there.
+The CLI looks for `.smartylintrc.json` in the working directory. With `--template-root`, it looks only in that directory. An explicit `--config <file>` takes precedence over both locations.
+
+A relative `templateRoot` in the configuration file resolves from the directory containing that file. For example, with `--config proj/.smartylintrc.json`, the setting `"templateRoot": "templates"` selects `proj/templates`. Command-line paths, including `--template-root`, resolve from the working directory.
+
+If automatic discovery finds no file, SmartyLint uses defaults. A file named with `--config` must exist. Every scan checks the selected file for malformed JSON, unknown settings or rules, invalid types and out-of-range thresholds. The effective template root must be a readable directory.
+
+### Check settings before scanning
+
+```sh
+php bin/smarty-lint --validate-config
+php bin/smarty-lint --config .smartylintrc.json --validate-config
+php bin/smarty-lint --show-config --max-depth=0 --enable MissingTemplate
+php bin/smarty-lint --config-schema > smartylint.schema.json
+```
+
+`--show-config` and `--validate-config --json` print `configFile` (the absolute path or `null` for defaults), `overrides` (settings supplied on the command line), `effective` (merged settings) and `valid`. Omit template paths for these commands. To use the generated schema in an editor, add `"$schema": "./smartylint.schema.json"` to the configuration object. The CLI ignores this editor hint.
+
+### Example configuration
 
 ```json
 {
@@ -467,13 +501,17 @@ Create `.smartylintrc.json` in the directory where you run `smarty-lint` (usuall
 | `maxConditionOperands` | int | Maximum number of logical operands before `ComplexExpressionWalker` warns (default `3`; positive integer) |
 | `disabledRules`   | string[] | Default-on walker names to disable (case-insensitive): `DeprecatedTag`, `RelativePath`, `BlockStructure`, `IncludeParameter`, `UnusedCapture`, `EmptyBlock`, `DeepNesting`, `DuplicateBlockName`, `UnusedAssign`, `SuperglobalAccess`, `ComplexExpression`, `ModifierTypeMismatch`, `UnknownBlockOverride` |
 | `strictRules`     | string[] | Opt-in rules to enable (off by default): `UnescapedVariable`, `MissingTemplate`, `PossibleBlockTypo`                                                                                                                                          |
-| `excludePatterns` | string[] | Glob patterns for files to skip                                                                                                                                                                       |
+| `excludePatterns` | string[] | Globs for files or subtrees                                                                                                                                                                           |
 
 CLI values for `--template-root` and `--max-depth` override the corresponding config settings. Repeatable `--exclude` and `--enable` values are added to `excludePatterns` and `strictRules`, respectively.
 
 ---
 
 ## Rules
+
+Run `php bin/smarty-lint --list-rules` to see SmartyLint checks. Use `--explain include.typeMismatch` for a single diagnostic or `--explain IncludeParameter` for all diagnostics controlled by that rule. Both commands accept `--json` and work even if the project's configuration is broken. SmartyAST supplies parser codes separately.
+
+Use the rule name in configuration. Rules marked `default` can go in `disabledRules`. Rules marked `opt-in` can go in `strictRules` or be enabled with `--enable`. Project rules run with `--find-unused`. The include cycle check always runs.
 
 | Rule                         | Key (for config)       | On by default | Reads dependencies | Description                                                       |
 | ---------------------------- | ---------------------- | :-----------: | :---------------------: | ----------------------------------------------------------------- |
@@ -909,6 +947,8 @@ foreach ($issues as $issue) {
 $config = LintConfig::fromFile('/project/.smartylintrc.json');
 ```
 
+Existing library calls retain their permissive defaults. Use `LintConfig::fromFile($path, strict: true)` to require a readable file, validate its JSON settings and resolve a relative `templateRoot` from the configuration directory. Invalid input throws `InvalidArgumentException`. The CLI also checks the effective template directory and rule dependencies after merging overrides.
+
 Use `inferTypes()` to inspect the variable types known at the end of a template:
 
 ```php
@@ -1009,7 +1049,7 @@ php dist/smartylint.phar --version
 php dist/smartylint.phar --recursive templates/
 ```
 
-Running without arguments prints usage to stderr and exits with code `1`. There is currently no `--help` flag.
+Use `--help` for usage on stdout. Running without arguments prints usage to stderr and exits with code `2`.
 
 ---
 
